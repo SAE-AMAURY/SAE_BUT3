@@ -66,6 +66,16 @@ describe('Issue #35 - Front : parseur de logs JSON de combat (MatchLogger)', () 
       assert.throws(() => parseMatchLog(log), /bot-fantome/);
     });
 
+    it('rejette un obstacle hors de la grille ou mal formé (#41)', () => {
+      const outside = loadFixture();
+      outside.metadata.grid.obstacles.push({ x: 5, y: 0 });
+      assert.throws(() => parseMatchLog(outside), /obstacle/);
+
+      const malformed = loadFixture();
+      malformed.metadata.grid.obstacles.push({ x: '1', y: 1.5 });
+      assert.throws(() => parseMatchLog(malformed), /obstacle/);
+    });
+
     it('ne modifie pas l objet source', () => {
       const log = loadFixture();
       const copy = structuredClone(log);
