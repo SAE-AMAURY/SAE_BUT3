@@ -1,0 +1,185 @@
+{
+  "metadata": {
+    "matchId": "match-fixture-1",
+    "date": "2026-11-30T10:00:00.000Z",
+    "maxRounds": 10,
+    "grid": {
+      "width": 5,
+      "height": 3,
+      "obstacles": [{ "x": 2, "y": 0 }]
+    },
+    "bots": [
+      {
+        "id": "bot-1",
+        "name": "Alpha",
+        "class": "Guerrier",
+        "maxHp": 100,
+        "range": 1,
+        "damage": 25,
+        "maxAp": 3,
+        "initialPosition": { "x": 1, "y": 1 },
+        "initialDirection": "EAST"
+      },
+      {
+        "id": "bot-2",
+        "name": "Omega",
+        "class": "Sniper",
+        "maxHp": 50,
+        "range": 4,
+        "damage": 35,
+        "maxAp": 3,
+        "initialPosition": { "x": 3, "y": 1 },
+        "initialDirection": "WEST"
+      }
+    ]
+  },
+  "rounds": [
+    {
+      "roundNumber": 1,
+      "turns": [
+        {
+          "step": 1,
+          "botId": "bot-1",
+          "action": { "type": "MOVE", "direction": "RIGHT" },
+          "result": {
+            "success": true,
+            "action": "MOVE",
+            "position": { "x": 2, "y": 1 },
+            "apRemaining": 2
+          },
+          "events": [
+            {
+              "type": "BOT_MOVED",
+              "botId": "bot-1",
+              "from": { "x": 1, "y": 1 },
+              "to": { "x": 2, "y": 1 },
+              "direction": "RIGHT"
+            }
+          ],
+          "snapshot": [
+            { "id": "bot-1", "hp": 100, "ap": 2, "position": { "x": 2, "y": 1 }, "direction": "RIGHT", "isAlive": true },
+            { "id": "bot-2", "hp": 50, "ap": 3, "position": { "x": 3, "y": 1 }, "direction": "WEST", "isAlive": true }
+          ]
+        },
+        {
+          "step": 2,
+          "botId": "bot-1",
+          "action": { "type": "MOVE", "direction": "RIGHT" },
+          "result": { "success": false, "reason": "ILLEGAL_MOVE" },
+          "events": [],
+          "snapshot": [
+            { "id": "bot-1", "hp": 100, "ap": 2, "position": { "x": 2, "y": 1 }, "direction": "RIGHT", "isAlive": true },
+            { "id": "bot-2", "hp": 50, "ap": 3, "position": { "x": 3, "y": 1 }, "direction": "WEST", "isAlive": true }
+          ]
+        },
+        {
+          "step": 3,
+          "botId": "bot-1",
+          "action": { "type": "ATTACK" },
+          "result": {
+            "success": true,
+            "action": "ATTACK",
+            "targetId": "bot-2",
+            "damage": 25,
+            "targetHp": 25,
+            "apRemaining": 0,
+            "elimination": false
+          },
+          "events": [
+            {
+              "type": "ATTACK_RESOLVED",
+              "attackerId": "bot-1",
+              "targetId": "bot-2",
+              "damage": 25,
+              "remainingHp": 25
+            }
+          ],
+          "snapshot": [
+            { "id": "bot-1", "hp": 100, "ap": 0, "position": { "x": 2, "y": 1 }, "direction": "RIGHT", "isAlive": true },
+            { "id": "bot-2", "hp": 25, "ap": 3, "position": { "x": 3, "y": 1 }, "direction": "WEST", "isAlive": true }
+          ]
+        },
+        {
+          "step": 4,
+          "botId": "bot-2",
+          "action": { "type": "ATTACK" },
+          "result": {
+            "success": true,
+            "action": "ATTACK",
+            "targetId": "bot-1",
+            "damage": 35,
+            "targetHp": 65,
+            "apRemaining": 1,
+            "elimination": false
+          },
+          "events": [
+            {
+              "type": "ATTACK_RESOLVED",
+              "attackerId": "bot-2",
+              "targetId": "bot-1",
+              "damage": 35,
+              "remainingHp": 65
+            }
+          ],
+          "snapshot": [
+            { "id": "bot-1", "hp": 65, "ap": 0, "position": { "x": 2, "y": 1 }, "direction": "RIGHT", "isAlive": true },
+            { "id": "bot-2", "hp": 25, "ap": 1, "position": { "x": 3, "y": 1 }, "direction": "WEST", "isAlive": true }
+          ]
+        },
+        {
+          "step": 5,
+          "botId": "bot-2",
+          "action": { "type": "PASS" },
+          "result": { "success": true, "action": "PASS" },
+          "events": [{ "type": "TURN_PASSED", "botId": "bot-2" }],
+          "snapshot": [
+            { "id": "bot-1", "hp": 65, "ap": 3, "position": { "x": 2, "y": 1 }, "direction": "RIGHT", "isAlive": true },
+            { "id": "bot-2", "hp": 25, "ap": 3, "position": { "x": 3, "y": 1 }, "direction": "WEST", "isAlive": true }
+          ]
+        }
+      ]
+    },
+    {
+      "roundNumber": 2,
+      "turns": [
+        {
+          "step": 6,
+          "botId": "bot-1",
+          "action": { "type": "ATTACK" },
+          "result": {
+            "success": true,
+            "action": "ATTACK",
+            "targetId": "bot-2",
+            "damage": 25,
+            "targetHp": 0,
+            "apRemaining": 1,
+            "elimination": true
+          },
+          "events": [
+            {
+              "type": "ATTACK_RESOLVED",
+              "attackerId": "bot-1",
+              "targetId": "bot-2",
+              "damage": 25,
+              "remainingHp": 0
+            },
+            { "type": "BOT_ELIMINATED", "botId": "bot-2", "eliminatedBy": "bot-1" }
+          ],
+          "snapshot": [
+            { "id": "bot-1", "hp": 65, "ap": 1, "position": { "x": 2, "y": 1 }, "direction": "RIGHT", "isAlive": true },
+            { "id": "bot-2", "hp": 0, "ap": 3, "position": { "x": 3, "y": 1 }, "direction": "WEST", "isAlive": false }
+          ]
+        }
+      ]
+    }
+  ],
+  "result": {
+    "winnerId": "bot-1",
+    "reason": "ELIMINATION",
+    "totalRounds": 2,
+    "finalBots": [
+      { "id": "bot-1", "hp": 65, "isAlive": true, "position": { "x": 2, "y": 1 } },
+      { "id": "bot-2", "hp": 0, "isAlive": false, "position": { "x": 3, "y": 1 } }
+    ]
+  }
+}

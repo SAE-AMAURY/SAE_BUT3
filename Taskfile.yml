@@ -64,6 +64,11 @@ tasks:
       - echo "Exécution des tests unitaires backend..."
       - node --test backend/tests/*.test.js
 
+  test:front:
+    desc: "Lance les tests unitaires frontend (logique pure, sans navigateur)"
+    cmds:
+      - echo "Exécution des tests unitaires frontend..."
+      - node --test frontend/tests/*.test.js
 
   test:e2e:
     desc: "Exécute les tests fonctionnels E2E (Playwright)"
@@ -75,6 +80,7 @@ tasks:
     cmds:
       - task: check:no-cheat
       - task: test:unit
+      - task: test:front
       - task: test:e2e
       - echo "Tous les tests sont passés avec succès."
 
