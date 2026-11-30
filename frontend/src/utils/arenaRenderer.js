@@ -1,5 +1,5 @@
 /**
- * Rendu Canvas de l'arène (issue #36). Ne contient que du dessin :
+ * Rendu Canvas de l'arène (issues #36 et #41). Ne contient que du dessin :
  * toute la logique d'animation vient de buildScene (replayScene.js).
  */
 import { cellCenter, computeLayout } from './replayScene.js';
@@ -13,6 +13,8 @@ const COLORS = {
   line: '#3D4B54',
   majorLine: '#53636C',
   obstacle: '#4A5A65',
+  obstacleHatch: '#3A4750',
+  obstacleEdge: '#76CDCD',
   text: '#f8fafc',
   damage: '#F38071',
   failure: '#F69495',
@@ -59,16 +61,40 @@ function drawGrid(ctx, layout, grid) {
   lines(1, COLORS.line, 1);
   lines(5, COLORS.majorLine, 1.5);
 
-  const inset = cellSize * 0.08;
-  ctx.fillStyle = COLORS.obstacle;
-  for (const { x, y } of grid.obstacles ?? []) {
-    ctx.fillRect(
-      offsetX + x * cellSize + inset,
-      offsetY + y * cellSize + inset,
-      cellSize - inset * 2,
-      cellSize - inset * 2
-    );
+  for (const obstacle of grid.obstacles ?? []) {
+    drawObstacle(ctx, layout, obstacle);
   }
+}
+
+/** Case bloquante (#41) : bloc plein, contour et hachures diagonales. */
+function drawObstacle(ctx, layout, { x, y }) {
+  const { offsetX, offsetY, cellSize } = layout;
+  const inset = cellSize * 0.08;
+  const left = offsetX + x * cellSize + inset;
+  const top = offsetY + y * cellSize + inset;
+  const size = cellSize - inset * 2;
+
+  ctx.save();
+  ctx.fillStyle = COLORS.obstacle;
+  ctx.fillRect(left, top, size, size);
+
+  ctx.beginPath();
+  ctx.rect(left, top, size, size);
+  ctx.clip();
+  ctx.beginPath();
+  ctx.strokeStyle = COLORS.obstacleHatch;
+  ctx.lineWidth = Math.max(1, cellSize * 0.04);
+  const gap = size / 4;
+  for (let d = gap; d < size * 2; d += gap) {
+    ctx.moveTo(left + d, top);
+    ctx.lineTo(left, top + d);
+  }
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.strokeStyle = COLORS.obstacleEdge;
+  ctx.lineWidth = Math.max(1, cellSize * 0.03);
+  ctx.strokeRect(left, top, size, size);
 }
 
 function drawBot(ctx, layout, bot) {
