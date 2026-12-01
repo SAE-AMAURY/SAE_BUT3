@@ -81,9 +81,7 @@ export function createSaveScriptHandler(db = pool) {
       !parsedMatchId.valid ||
       !parsedRound.valid
     ) {
-      return res
-        .status(400)
-        .json({ error: 'Paramètres de script invalides.' });
+      return res.status(400).json({ error: 'Paramètres de script invalides.' });
     }
 
     const playerId = req.user.player_id;

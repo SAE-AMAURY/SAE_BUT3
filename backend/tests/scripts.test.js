@@ -56,10 +56,7 @@ function sendHttpRequest(baseUrl, method, pathname, { token, body } = {}) {
       headers.Authorization = `Bearer ${token}`;
     }
 
-    const req = http.request(
-      url,
-      { method, headers },
-      (res) => {
+    const req = http.request(url, { method, headers }, (res) => {
         let raw = '';
         res.on('data', (chunk) => {
           raw += chunk;
@@ -97,10 +94,20 @@ describe('Sprint 3 - Issues #22 & #23 : Sauvegarde et récupération des scripts
       assert.ok(!tableBody.includes('class_id INT NOT NULL'));
       assert.ok(tableBody.includes('round_number INT NOT NULL DEFAULT 1'));
       assert.ok(
-        tableBody.includes('updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP')
+        tableBody.includes(
+          'updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP'
+        )
       );
-      assert.ok(initSql.includes('ALTER TABLE script ALTER COLUMN match_id DROP NOT NULL'));
-      assert.ok(initSql.includes('ALTER TABLE script ALTER COLUMN class_id DROP NOT NULL'));
+      assert.ok(
+        initSql.includes(
+          'ALTER TABLE script ALTER COLUMN match_id DROP NOT NULL'
+        )
+      );
+      assert.ok(
+        initSql.includes(
+          'ALTER TABLE script ALTER COLUMN class_id DROP NOT NULL'
+        )
+      );
       assert.ok(
         initSql.includes(
           'ALTER TABLE script ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP'
@@ -253,7 +260,9 @@ describe('Sprint 3 - Issues #22 & #23 : Sauvegarde et récupération des scripts
       assert.equal(res.statusCode, 200);
       assert.equal(calls.length, 2);
       assert.ok(calls[1].sql.includes('UPDATE script'));
-      assert.ok(calls[1].sql.includes('WHERE script_id = $3 AND player_id = $4'));
+      assert.ok(
+        calls[1].sql.includes('WHERE script_id = $3 AND player_id = $4')
+      );
       assert.equal(res.body.script.script_id, 10);
     });
 
@@ -271,7 +280,10 @@ describe('Sprint 3 - Issues #22 & #23 : Sauvegarde et récupération des scripts
       const handlerFound = scriptsModule.createSaveScriptHandler(fakeDbFound);
       const resFound = createMockRes();
       await handlerFound(
-        { user: { player_id: 7 }, body: { script_id: 10, code_content: 'new code' } },
+        {
+          user: { player_id: 7 },
+          body: { script_id: 10, code_content: 'new code' },
+        },
         resFound
       );
       assert.equal(resFound.statusCode, 200);
@@ -283,10 +295,14 @@ describe('Sprint 3 - Issues #22 & #23 : Sauvegarde et récupération des scripts
         },
       };
 
-      const handlerMissing = scriptsModule.createSaveScriptHandler(fakeDbMissing);
+      const handlerMissing =
+        scriptsModule.createSaveScriptHandler(fakeDbMissing);
       const resMissing = createMockRes();
       await handlerMissing(
-        { user: { player_id: 7 }, body: { script_id: 999, code_content: 'new code' } },
+        {
+          user: { player_id: 7 },
+          body: { script_id: 999, code_content: 'new code' },
+        },
         resMissing
       );
       assert.equal(resMissing.statusCode, 404);
@@ -304,7 +320,10 @@ describe('Sprint 3 - Issues #22 & #23 : Sauvegarde et récupération des scripts
       const handler = scriptsModule.createSaveScriptHandler(fakeDb);
       const res = createMockRes();
       await handler(
-        { user: { player_id: 7 }, body: { code_content: 'def on_tick(g): pass' } },
+        {
+          user: { player_id: 7 },
+          body: { code_content: 'def on_tick(g): pass' },
+        },
         res
       );
 
@@ -315,7 +334,10 @@ describe('Sprint 3 - Issues #22 & #23 : Sauvegarde et récupération des scripts
 
   describe('Issue #23 - createGetLatestScriptHandler & createGetScriptByIdHandler', () => {
     it('renvoie le dernier script sauvegardé du joueur connecté (HTTP 200) ou 404 si absent', async () => {
-      assert.equal(typeof scriptsModule.createGetLatestScriptHandler, 'function');
+      assert.equal(
+        typeof scriptsModule.createGetLatestScriptHandler,
+        'function'
+      );
 
       const calls = [];
       const fakeDb = {
@@ -330,7 +352,9 @@ describe('Sprint 3 - Issues #22 & #23 : Sauvegarde et récupération des scripts
       await handler({ user: { player_id: 7 } }, res);
 
       assert.equal(res.statusCode, 200);
-      assert.ok(calls[0].sql.includes('ORDER BY updated_at DESC, script_id DESC'));
+      assert.ok(
+        calls[0].sql.includes('ORDER BY updated_at DESC, script_id DESC')
+      );
       assert.deepEqual(calls[0].params, [7]);
       assert.equal(res.body.script.script_id, 10);
 
@@ -360,7 +384,9 @@ describe('Sprint 3 - Issues #22 & #23 : Sauvegarde et récupération des scripts
       await handler({ user: { player_id: 7 }, params: { id: '10' } }, res);
 
       assert.equal(res.statusCode, 200);
-      assert.ok(calls[0].sql.includes('WHERE script_id = $1 AND player_id = $2'));
+      assert.ok(
+        calls[0].sql.includes('WHERE script_id = $1 AND player_id = $2')
+      );
       assert.deepEqual(calls[0].params, [10, 7]);
       assert.equal(res.body.script.script_id, 10);
     });
@@ -376,7 +402,10 @@ describe('Sprint 3 - Issues #22 & #23 : Sauvegarde et récupération des scripts
         },
       });
       const resLatest = createMockRes();
-      await latestHandler({ user: { player_id: 7 }, params: { id: 'latest' } }, resLatest);
+      await latestHandler(
+        { user: { player_id: 7 }, params: { id: 'latest' } },
+        resLatest
+      );
       assert.equal(resLatest.statusCode, 200);
       assert.equal(resLatest.body.script.script_id, 10);
 
@@ -394,7 +423,10 @@ describe('Sprint 3 - Issues #22 & #23 : Sauvegarde et récupération des scripts
         },
       });
       const resFallback = createMockRes();
-      await fallbackHandler({ user: { player_id: 7 }, params: { id: '7' } }, resFallback);
+      await fallbackHandler(
+        { user: { player_id: 7 }, params: { id: '7' } },
+        resFallback
+      );
       assert.equal(resFallback.statusCode, 200);
       assert.equal(resFallback.body.script.script_id, 10);
     });
@@ -411,7 +443,10 @@ describe('Sprint 3 - Issues #22 & #23 : Sauvegarde et récupération des scripts
       });
       for (const badId of ['abc', '0', '-3']) {
         const res = createMockRes();
-        await badHandler({ user: { player_id: 7 }, params: { id: badId } }, res);
+        await badHandler(
+          { user: { player_id: 7 }, params: { id: badId } },
+          res
+        );
         assert.equal(res.statusCode, 400);
       }
       assert.equal(queryCalled, false);
@@ -422,7 +457,10 @@ describe('Sprint 3 - Issues #22 & #23 : Sauvegarde et récupération des scripts
         },
       });
       const res404 = createMockRes();
-      await notFoundHandler({ user: { player_id: 7 }, params: { id: '999' } }, res404);
+      await notFoundHandler(
+        { user: { player_id: 7 }, params: { id: '999' } },
+        res404
+      );
       assert.equal(res404.statusCode, 404);
 
       const errHandler = scriptsModule.createGetScriptByIdHandler({
@@ -431,7 +469,10 @@ describe('Sprint 3 - Issues #22 & #23 : Sauvegarde et récupération des scripts
         },
       });
       const res500 = createMockRes();
-      await errHandler({ user: { player_id: 7 }, params: { id: '10' } }, res500);
+      await errHandler(
+        { user: { player_id: 7 }, params: { id: '10' } },
+        res500
+      );
       assert.equal(res500.statusCode, 500);
       assert.ok(!res500.body.error.includes('secret db'));
     });
@@ -478,14 +519,24 @@ describe('Sprint 3 - Issues #22 & #23 : Sauvegarde et récupération des scripts
         const { port } = server.address();
         const baseUrl = `http://127.0.0.1:${port}`;
 
-        const noAuthPost = await sendHttpRequest(baseUrl, 'POST', '/api/scripts', {
-          body: { code_content: 'pass' },
-        });
+        const noAuthPost = await sendHttpRequest(
+          baseUrl,
+          'POST',
+          '/api/scripts',
+          {
+            body: { code_content: 'pass' },
+          }
+        );
         assert.equal(noAuthPost.status, 401);
 
-        const badAuthGet = await sendHttpRequest(baseUrl, 'GET', '/scripts/10', {
-          token: 'invalid.jwt.token',
-        });
+        const badAuthGet = await sendHttpRequest(
+          baseUrl,
+          'GET',
+          '/scripts/10',
+          {
+            token: 'invalid.jwt.token',
+          }
+        );
         assert.equal(badAuthGet.status, 403);
 
         const postApi = await sendHttpRequest(baseUrl, 'POST', '/api/scripts', {
@@ -516,9 +567,12 @@ describe('Sprint 3 - Issues #22 & #23 : Sauvegarde et récupération des scripts
         assert.equal(getLatestApi.status, 200);
         assert.equal(getLatestApi.body.script.script_id, 10);
 
-        const getRootApi = await sendHttpRequest(baseUrl, 'GET', '/api/scripts', {
-          token: validToken,
-        });
+        const getRootApi = await sendHttpRequest(
+          baseUrl,
+          'GET',
+          '/api/scripts',
+          { token: validToken }
+        );
         assert.equal(getRootApi.status, 200);
         assert.equal(getRootApi.body.script.script_id, 10);
       } finally {
