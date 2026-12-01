@@ -162,6 +162,64 @@
           "selected_class_id": { "type": "integer", "nullable": true, "example": 1 },
           "selected_class": { "$ref": "#/components/schemas/GameClass" }
         }
+      },
+      "SimulationBotInput": {
+        "type": "object",
+        "required": ["code"],
+        "properties": {
+          "code": { "type": "string", "example": "def on_tick(game):\n    game.attack()" },
+          "name": { "type": "string", "example": "Alpha" },
+          "class_id": { "type": "integer", "minimum": 1, "example": 1 },
+          "class": { "type": "string", "example": "Guerrier" }
+        }
+      },
+      "SimulationOptions": {
+        "type": "object",
+        "properties": {
+          "gridWidth": { "type": "integer", "minimum": 4, "maximum": 20, "example": 10 },
+          "gridHeight": { "type": "integer", "minimum": 3, "maximum": 20, "example": 6 },
+          "maxRounds": { "type": "integer", "minimum": 1, "maximum": 200, "example": 50 },
+          "matchId": { "type": "string", "example": "sim_42" },
+          "obstacles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["x", "y"],
+              "properties": {
+                "x": { "type": "integer" },
+                "y": { "type": "integer" }
+              }
+            }
+          }
+        }
+      },
+      "SimulationRequest": {
+        "type": "object",
+        "required": ["bot1", "bot2"],
+        "properties": {
+          "bot1": { "$ref": "#/components/schemas/SimulationBotInput" },
+          "bot2": { "$ref": "#/components/schemas/SimulationBotInput" },
+          "options": { "$ref": "#/components/schemas/SimulationOptions" }
+        }
+      },
+      "SimulationResponse": {
+        "type": "object",
+        "properties": {
+          "matchId": { "type": "string", "example": "match_1764590000000" },
+          "mode": { "type": "string", "example": "internal" },
+          "winner": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "id": { "type": "string", "example": "bot1" },
+              "name": { "type": "string", "example": "Alpha" },
+              "class": { "type": "string", "example": "Guerrier" },
+              "hp": { "type": "integer", "example": 75 }
+            }
+          },
+          "finishReason": { "type": "string", "example": "ELIMINATION" },
+          "log": { "type": "object" }
+        }
       }
     }
   },
@@ -665,6 +723,66 @@
           "403": { "description": "Token invalide ou expiré" },
           "404": { "description": "Script introuvable" },
           "500": { "description": "Erreur interne" }
+        }
+      }
+    },
+    "/simulate": {
+      "post": {
+        "summary": "Lancer une simulation interne entre deux scripts de bots",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/SimulationRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Simulation exécutée avec succès",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SimulationResponse" }
+              }
+            }
+          },
+          "400": { "description": "Paramètres de simulation invalides" },
+          "401": { "description": "Token manquant" },
+          "403": { "description": "Token invalide ou expiré" },
+          "404": { "description": "Classe introuvable" },
+          "500": { "description": "Erreur interne lors de la simulation" },
+          "504": { "description": "Dépassement du délai maximal de simulation" }
+        }
+      }
+    },
+    "/api/simulate": {
+      "post": {
+        "summary": "Lancer une simulation interne entre deux scripts de bots (alias /simulate)",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/SimulationRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Simulation exécutée avec succès",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SimulationResponse" }
+              }
+            }
+          },
+          "400": { "description": "Paramètres de simulation invalides" },
+          "401": { "description": "Token manquant" },
+          "403": { "description": "Token invalide ou expiré" },
+          "404": { "description": "Classe introuvable" },
+          "500": { "description": "Erreur interne lors de la simulation" },
+          "504": { "description": "Dépassement du délai maximal de simulation" }
         }
       }
     }
