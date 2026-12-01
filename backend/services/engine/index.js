@@ -1,8 +1,17 @@
 import { Grid } from './Grid.js';
 import { CombatLoop, DEFAULT_CLASSES, ACTION_COSTS } from './CombatLoop.js';
 import { MatchLogger } from './MatchLogger.js';
+import { getLineOfSightTrace, hasLineOfSight } from './lineOfSight.js';
 
-export { Grid, CombatLoop, MatchLogger, DEFAULT_CLASSES, ACTION_COSTS };
+export {
+  Grid,
+  CombatLoop,
+  MatchLogger,
+  DEFAULT_CLASSES,
+  ACTION_COSTS,
+  getLineOfSightTrace,
+  hasLineOfSight,
+};
 
 /**
  * Façade de simulation d'une partie complète entre deux bots.
@@ -117,6 +126,16 @@ export function simulateMatch({
           botId: activeBot.id,
         });
       }
+    } else if (
+      action.type === 'ATTACK' &&
+      result.reason === 'LINE_OF_SIGHT_BLOCKED'
+    ) {
+      events.push({
+        type: 'ATTACK_BLOCKED',
+        attackerId: activeBot.id,
+        targetId: opponent?.id,
+        reason: 'LINE_OF_SIGHT_BLOCKED',
+      });
     }
 
     logger.logTurn({

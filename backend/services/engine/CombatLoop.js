@@ -229,6 +229,16 @@ export class CombatLoop {
         };
       }
 
+      if (
+        typeof this.grid.hasLineOfSight === 'function' &&
+        !this.grid.hasLineOfSight(bot.position, opponent.position)
+      ) {
+        return {
+          success: false,
+          reason: 'LINE_OF_SIGHT_BLOCKED',
+        };
+      }
+
       bot.ap -= cost;
       const damage = bot.damage;
       opponent.hp = Math.max(0, opponent.hp - damage);
