@@ -244,7 +244,9 @@ describe('Sprint 5 - Issue #33 : Sélection de classe pour le prochain match', (
       const missingUserHandler = arenaModule.createSelectClassHandler({
         async query() {
           missingStep += 1;
-          return missingStep === 1 ? { rows: [SAMPLE_BASE_CLASS] } : { rows: [] };
+          return missingStep === 1
+            ? { rows: [SAMPLE_BASE_CLASS] }
+            : { rows: [] };
         },
       });
       const resMissing = createMockRes();
@@ -273,7 +275,10 @@ describe('Sprint 5 - Issue #33 : Sélection de classe pour le prochain match', (
 
   describe('createGetSelectedClassHandler (GET /classes/selected)', () => {
     it('retourne HTTP 200 avec la classe sélectionnée formatée', async () => {
-      assert.equal(typeof arenaModule.createGetSelectedClassHandler, 'function');
+      assert.equal(
+        typeof arenaModule.createGetSelectedClassHandler,
+        'function'
+      );
 
       const calls = [];
       const handler = arenaModule.createGetSelectedClassHandler({
@@ -295,7 +300,10 @@ describe('Sprint 5 - Issue #33 : Sélection de classe pour le prochain match', (
     });
 
     it('retourne HTTP 200 avec null si aucune classe sélectionnée et 404 si joueur absent', async () => {
-      assert.equal(typeof arenaModule.createGetSelectedClassHandler, 'function');
+      assert.equal(
+        typeof arenaModule.createGetSelectedClassHandler,
+        'function'
+      );
 
       const noneHandler = arenaModule.createGetSelectedClassHandler({
         async query() {
@@ -319,7 +327,10 @@ describe('Sprint 5 - Issue #33 : Sélection de classe pour le prochain match', (
     });
 
     it('retourne HTTP 500 sans fuite technique sur erreur PostgreSQL', async () => {
-      assert.equal(typeof arenaModule.createGetSelectedClassHandler, 'function');
+      assert.equal(
+        typeof arenaModule.createGetSelectedClassHandler,
+        'function'
+      );
 
       const handler = arenaModule.createGetSelectedClassHandler({
         async query() {
@@ -342,7 +353,9 @@ describe('Sprint 5 - Issue #33 : Sélection de classe pour le prochain match', (
           return { rows: params[0] === 1 ? [SAMPLE_BASE_CLASS] : [] };
         }
         if (sql.includes('UPDATE "user"')) {
-          return { rows: [{ player_id: params[1], selected_class_id: params[0] }] };
+          return {
+            rows: [{ player_id: params[1], selected_class_id: params[0] }],
+          };
         }
         if (sql.includes('LEFT JOIN class')) {
           return { rows: [{ selected_class_id: 1, ...SAMPLE_BASE_CLASS }] };
@@ -364,9 +377,14 @@ describe('Sprint 5 - Issue #33 : Sélection de classe pour le prochain match', (
         const { port } = server.address();
         const baseUrl = `http://127.0.0.1:${port}`;
 
-        const noAuthSelect = await sendHttpRequest(baseUrl, 'POST', '/classes/select', {
-          body: { class_id: 1 },
-        });
+        const noAuthSelect = await sendHttpRequest(
+          baseUrl,
+          'POST',
+          '/classes/select',
+          {
+            body: { class_id: 1 },
+          }
+        );
         assert.equal(noAuthSelect.status, 401);
 
         const badAuthSelected = await sendHttpRequest(
@@ -377,17 +395,27 @@ describe('Sprint 5 - Issue #33 : Sélection de classe pour le prochain match', (
         );
         assert.equal(badAuthSelected.status, 403);
 
-        const postDirect = await sendHttpRequest(baseUrl, 'POST', '/classes/select', {
-          token: validToken,
-          body: { class_id: 1 },
-        });
+        const postDirect = await sendHttpRequest(
+          baseUrl,
+          'POST',
+          '/classes/select',
+          {
+            token: validToken,
+            body: { class_id: 1 },
+          }
+        );
         assert.equal(postDirect.status, 200);
         assert.equal(postDirect.body.selected_class_id, 1);
 
-        const putApi = await sendHttpRequest(baseUrl, 'PUT', '/api/classes/select', {
-          token: validToken,
-          body: { class_id: 1 },
-        });
+        const putApi = await sendHttpRequest(
+          baseUrl,
+          'PUT',
+          '/api/classes/select',
+          {
+            token: validToken,
+            body: { class_id: 1 },
+          }
+        );
         assert.equal(putApi.status, 200);
         assert.equal(putApi.body.selected_class.name, 'Guerrier');
 
@@ -409,7 +437,11 @@ describe('Sprint 5 - Issue #33 : Sélection de classe pour le prochain match', (
         assert.equal(getSelectedApi.status, 200);
         assert.equal(getSelectedApi.body.selected_class.name, 'Guerrier');
 
-        const getByIdStillWorks = await sendHttpRequest(baseUrl, 'GET', '/classes/1');
+        const getByIdStillWorks = await sendHttpRequest(
+          baseUrl,
+          'GET',
+          '/classes/1'
+        );
         assert.equal(getByIdStillWorks.status, 200);
         assert.equal(getByIdStillWorks.body.class.name, 'Guerrier');
       } finally {

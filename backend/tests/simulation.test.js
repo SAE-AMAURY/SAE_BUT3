@@ -121,9 +121,18 @@ describe('Sprint 4 - Issue #32 : Endpoint de simulation interne', () => {
   describe('normalizeSimulationPayload & parseBotStrategy', () => {
     it('normalise le format structuré et le format plat avec valeurs par défaut', () => {
       const structured = normalizeSimulationPayload({
-        bot1: { code: 'def on_tick(g): g.attack()', name: 'Alpha', class: 'Sniper' },
+        bot1: {
+          code: 'def on_tick(g): g.attack()',
+          name: 'Alpha',
+          class: 'Sniper',
+        },
         bot2: { code: 'def on_tick(g): g.wait()', class_id: 1 },
-        options: { gridWidth: 12, gridHeight: 8, maxRounds: 30, matchId: 'sim_1' },
+        options: {
+          gridWidth: 12,
+          gridHeight: 8,
+          maxRounds: 30,
+          matchId: 'sim_1',
+        },
       });
 
       assert.equal(structured.bot1.name, 'Alpha');
@@ -194,13 +203,18 @@ describe('Sprint 4 - Issue #32 : Endpoint de simulation interne', () => {
     });
 
     it('détecte les stratégies PASSIVE, KITE et AGGRESSIVE sans exécuter le code', () => {
-      assert.equal(parseBotStrategy('def on_tick(g):\n    g.wait()'), 'PASSIVE');
+      assert.equal(
+        parseBotStrategy('def on_tick(g):\n    g.wait()'),
+        'PASSIVE'
+      );
       assert.equal(
         parseBotStrategy('def on_tick(g):\n    # attack\n    pass'),
         'PASSIVE'
       );
       assert.equal(
-        parseBotStrategy('def on_tick(g):\n    g.snipe(enemy)\n    g.retreat()'),
+        parseBotStrategy(
+          'def on_tick(g):\n    g.snipe(enemy)\n    g.retreat()'
+        ),
         'KITE'
       );
       assert.equal(
@@ -393,15 +407,25 @@ describe('Sprint 4 - Issue #32 : Endpoint de simulation interne', () => {
         const { port } = server.address();
         const baseUrl = `http://127.0.0.1:${port}`;
 
-        const noAuth = await sendHttpRequest(baseUrl, 'POST', '/api/simulate', {
-          body: { bot1: { code: 'g.attack()' }, bot2: { code: 'g.wait()' } },
-        });
+        const noAuth = await sendHttpRequest(
+          baseUrl,
+          'POST',
+          '/api/simulate',
+          {
+            body: { bot1: { code: 'g.attack()' }, bot2: { code: 'g.wait()' } },
+          }
+        );
         assert.equal(noAuth.status, 401);
 
-        const badAuth = await sendHttpRequest(baseUrl, 'POST', '/simulate', {
-          token: 'invalid.jwt.token',
-          body: { bot1: { code: 'g.attack()' }, bot2: { code: 'g.wait()' } },
-        });
+        const badAuth = await sendHttpRequest(
+          baseUrl,
+          'POST',
+          '/simulate',
+          {
+            token: 'invalid.jwt.token',
+            body: { bot1: { code: 'g.attack()' }, bot2: { code: 'g.wait()' } },
+          }
+        );
         assert.equal(badAuth.status, 403);
 
         const badPayload = await sendHttpRequest(
@@ -415,25 +439,35 @@ describe('Sprint 4 - Issue #32 : Endpoint de simulation interne', () => {
         );
         assert.equal(badPayload.status, 400);
 
-        const okApi = await sendHttpRequest(baseUrl, 'POST', '/api/simulate', {
-          token: validToken,
-          body: {
-            bot1: { code: 'g.snipe()', class_id: 3, name: 'SniperBot' },
-            bot2: { code: 'g.wait()', class_id: 1, name: 'DummyBot' },
-          },
-        });
+        const okApi = await sendHttpRequest(
+          baseUrl,
+          'POST',
+          '/api/simulate',
+          {
+            token: validToken,
+            body: {
+              bot1: { code: 'g.snipe()', class_id: 3, name: 'SniperBot' },
+              bot2: { code: 'g.wait()', class_id: 1, name: 'DummyBot' },
+            },
+          }
+        );
         assert.equal(okApi.status, 200);
         assert.equal(okApi.body.mode, 'internal');
         assert.equal(okApi.body.winner.id, 'bot1');
         assert.equal(okApi.body.log.metadata.bots[0].class, 'Sniper');
 
-        const okDirect = await sendHttpRequest(baseUrl, 'POST', '/simulate', {
-          token: validToken,
-          body: {
-            code1: 'g.move(); g.attack()',
-            code2: 'g.wait()',
-          },
-        });
+        const okDirect = await sendHttpRequest(
+          baseUrl,
+          'POST',
+          '/simulate',
+          {
+            token: validToken,
+            body: {
+              code1: 'g.move(); g.attack()',
+              code2: 'g.wait()',
+            },
+          }
+        );
         assert.equal(okDirect.status, 200);
         assert.equal(okDirect.body.finishReason, 'ELIMINATION');
       } finally {

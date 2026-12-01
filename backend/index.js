@@ -9,6 +9,7 @@ import authRouter from './routes/auth.js';
 import arenaRouter, { classesRouter } from './routes/arena.js';
 import scriptsRouter from './routes/scripts.js';
 import simulationRouter from './routes/simulation.js';
+import { createCorsOptions } from './middleware/corsConfig.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,7 +19,7 @@ dotenv.config({ path: path.resolve(__dirname, '../.env') });
 const app = express();
 const PORT = process.env.BACKEND_PORT || 3000;
 
-app.use(cors());
+app.use(cors(createCorsOptions()));
 app.use(express.json());
 
 // OpenAPI documentation endpoint

@@ -75,7 +75,9 @@ describe('Sprint 4 - Issue #27 : Schéma SQL de la table class', () => {
 
   it('prévoit une migration idempotente et un seed sans doublon', () => {
     assert.ok(
-      initSql.includes('ALTER TABLE class ADD COLUMN IF NOT EXISTS description'),
+      initSql.includes(
+        'ALTER TABLE class ADD COLUMN IF NOT EXISTS description'
+      ),
       'Migration colonne description manquante'
     );
     assert.ok(

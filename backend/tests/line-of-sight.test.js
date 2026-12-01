@@ -142,7 +142,9 @@ describe('Sprint 6 - Issue #40 : Algorithme ligne de vue (Line of Sight)', () =>
         []
       );
       assert.equal(hasLineOfSight({ x: 0, y: 0 }, { x: 2, y: 2 }), true);
-      assert.throws(() => getLineOfSightTrace({ x: 1.5, y: 0 }, { x: 2, y: 2 }));
+      assert.throws(() =>
+        getLineOfSightTrace({ x: 1.5, y: 0 }, { x: 2, y: 2 })
+      );
     });
   });
 
@@ -264,7 +266,9 @@ describe('Sprint 6 - Issue #40 : Algorithme ligne de vue (Line of Sight)', () =>
 
       assert.equal(simulation.finishReason, 'ELIMINATION');
       assert.equal(simulation.winner.id, 'bot1');
-      assert.deepEqual(simulation.log.metadata.grid.obstacles, [{ x: 4, y: 3 }]);
+      assert.deepEqual(simulation.log.metadata.grid.obstacles, [
+        { x: 4, y: 3 },
+      ]);
     });
   });
 });
