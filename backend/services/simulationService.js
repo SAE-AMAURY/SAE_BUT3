@@ -3,6 +3,7 @@ import {
   simulateMatch,
   DEFAULT_CLASSES,
   ACTION_COSTS,
+  hasLineOfSight,
 } from './engine/index.js';
 
 export const MAX_CODE_LENGTH = 50000;
@@ -272,12 +273,7 @@ function manhattanDistance(posA, posB) {
   return Math.abs(posA.x - posB.x) + Math.abs(posA.y - posB.y);
 }
 
-function findBestMove(self, opponent, grid, mode) {
-  if (!self?.position || !opponent?.position || !grid) {
-    return null;
-  }
-
-  const currentDist = manhattanDistance(self.position, opponent.position);
+function buildGridOccupancy(grid) {
   const obstacleSet = new Set(
     (grid.obstacles || []).map((o) => `${o.x},${o.y}`)
   );
@@ -286,6 +282,24 @@ function findBestMove(self, opponent, grid, mode) {
       .filter((b) => b.position)
       .map((b) => `${b.position.x},${b.position.y}`)
   );
+  return { obstacleSet, occupiedSet };
+}
+
+function canSeeFrom(pos, opponentPos, grid, obstacleSet) {
+  return hasLineOfSight(pos, opponentPos, {
+    width: grid.width,
+    height: grid.height,
+    isObstacle: (x, y) => obstacleSet.has(`${x},${y}`),
+  });
+}
+
+function findBestMove(self, opponent, grid, mode) {
+  if (!self?.position || !opponent?.position || !grid) {
+    return null;
+  }
+
+  const currentDist = manhattanDistance(self.position, opponent.position);
+  const { obstacleSet, occupiedSet } = buildGridOccupancy(grid);
 
   let bestDirection = null;
   let bestScore = currentDist;
@@ -315,6 +329,42 @@ function findBestMove(self, opponent, grid, mode) {
   return bestDirection;
 }
 
+function findLineOfSightMove(self, opponent, grid) {
+  if (!self?.position || !opponent?.position || !grid) {
+    return null;
+  }
+
+  const { obstacleSet, occupiedSet } = buildGridOccupancy(grid);
+  let bestDirection = null;
+  let bestDist = Infinity;
+
+  for (const candidate of MOVE_DELTAS) {
+    const nx = self.position.x + candidate.dx;
+    const ny = self.position.y + candidate.dy;
+
+    if (nx < 0 || nx >= grid.width || ny < 0 || ny >= grid.height) {
+      continue;
+    }
+    const key = `${nx},${ny}`;
+    if (obstacleSet.has(key) || occupiedSet.has(key)) {
+      continue;
+    }
+
+    const nextPos = { x: nx, y: ny };
+    if (!canSeeFrom(nextPos, opponent.position, grid, obstacleSet)) {
+      continue;
+    }
+
+    const nextDist = manhattanDistance(nextPos, opponent.position);
+    if (nextDist < bestDist) {
+      bestDist = nextDist;
+      bestDirection = candidate.direction;
+    }
+  }
+
+  return bestDirection;
+}
+
 /**
  * Construit une fonction de décision déterministe et garantie terminale.
  */
@@ -329,10 +379,23 @@ export function createDecisionFn(strategy = 'AGGRESSIVE') {
     }
 
     const dist = manhattanDistance(self.position, opponent.position);
+    const { obstacleSet } = buildGridOccupancy(grid);
+    const hasLos = canSeeFrom(
+      self.position,
+      opponent.position,
+      grid,
+      obstacleSet
+    );
 
     if (strategy === 'KITE') {
-      if (dist <= self.range && self.ap >= ACTION_COSTS.ATTACK) {
+      if (dist <= self.range && hasLos && self.ap >= ACTION_COSTS.ATTACK) {
         return { type: 'ATTACK' };
+      }
+      if (dist <= self.range && !hasLos && self.ap >= ACTION_COSTS.MOVE) {
+        const losDir = findLineOfSightMove(self, opponent, grid);
+        if (losDir) {
+          return { type: 'MOVE', direction: losDir };
+        }
       }
       if (dist < self.range && self.ap >= ACTION_COSTS.MOVE) {
         const retreatDir = findBestMove(self, opponent, grid, 'RETREAT');
@@ -341,7 +404,9 @@ export function createDecisionFn(strategy = 'AGGRESSIVE') {
         }
       }
       if (dist > self.range && self.ap >= ACTION_COSTS.MOVE) {
-        const approachDir = findBestMove(self, opponent, grid, 'APPROACH');
+        const approachDir =
+          findBestMove(self, opponent, grid, 'APPROACH') ||
+          findLineOfSightMove(self, opponent, grid);
         if (approachDir) {
           return { type: 'MOVE', direction: approachDir };
         }
@@ -349,11 +414,19 @@ export function createDecisionFn(strategy = 'AGGRESSIVE') {
       return { type: 'PASS' };
     }
 
-    if (dist <= self.range && self.ap >= ACTION_COSTS.ATTACK) {
+    if (dist <= self.range && hasLos && self.ap >= ACTION_COSTS.ATTACK) {
       return { type: 'ATTACK' };
     }
+    if (dist <= self.range && !hasLos && self.ap >= ACTION_COSTS.MOVE) {
+      const losDir = findLineOfSightMove(self, opponent, grid);
+      if (losDir) {
+        return { type: 'MOVE', direction: losDir };
+      }
+    }
     if (dist > self.range && self.ap >= ACTION_COSTS.MOVE) {
-      const approachDir = findBestMove(self, opponent, grid, 'APPROACH');
+      const approachDir =
+        findBestMove(self, opponent, grid, 'APPROACH') ||
+        findLineOfSightMove(self, opponent, grid);
       if (approachDir) {
         return { type: 'MOVE', direction: approachDir };
       }

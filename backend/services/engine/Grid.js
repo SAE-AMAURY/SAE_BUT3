@@ -1,3 +1,8 @@
+import {
+  getLineOfSightTrace,
+  hasLineOfSight as checkLineOfSight,
+} from './lineOfSight.js';
+
 /**
  * Modélisation de la grille 2D du jeu CodeArena.
  * Issue #29 : Matrice de jeu (coordonnées X/Y) et positionnement initial.
@@ -47,6 +52,26 @@ export class Grid {
 
   getDistance(posA, posB) {
     return Math.abs(posA.x - posB.x) + Math.abs(posA.y - posB.y);
+  }
+
+  getLineOfSightCells(posA, posB) {
+    if (
+      !posA ||
+      !posB ||
+      !this.isWithinBounds(posA.x, posA.y) ||
+      !this.isWithinBounds(posB.x, posB.y)
+    ) {
+      return [];
+    }
+    return getLineOfSightTrace(posA, posB).cells;
+  }
+
+  hasLineOfSight(posA, posB) {
+    return checkLineOfSight(posA, posB, {
+      width: this.width,
+      height: this.height,
+      isObstacle: (x, y) => this.isObstacle(x, y),
+    });
   }
 
   placeBot(bot, position) {
