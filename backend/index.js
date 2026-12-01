@@ -8,6 +8,7 @@ import { pool } from './db/pool.js';
 import authRouter from './routes/auth.js';
 import arenaRouter, { classesRouter } from './routes/arena.js';
 import scriptsRouter from './routes/scripts.js';
+import simulationRouter from './routes/simulation.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -77,6 +78,8 @@ app.use('/auth', authRouter);
 app.use('/classes', classesRouter);
 app.use('/scripts', scriptsRouter);
 app.use('/api/scripts', scriptsRouter);
+app.use('/simulate', simulationRouter);
+app.use('/api/simulate', simulationRouter);
 app.use('/api', arenaRouter);
 
 let server = null;
