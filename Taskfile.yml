@@ -70,6 +70,11 @@ tasks:
       - echo "Exécution des tests unitaires frontend..."
       - node --test frontend/tests/*.test.js
 
+  replay:demo:
+    desc: "Régénère le replay de démo du front avec le moteur de jeu réel"
+    cmds:
+      - node scripts/generate-demo-replay.mjs
+
   test:e2e:
     desc: "Exécute les tests fonctionnels E2E (Playwright)"
     cmds:

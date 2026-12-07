@@ -1,18 +1,20 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { defineAsyncComponent } from 'vue';
 import { useScripts } from '../composables/useScripts.js';
+import { useReplayPlayer } from '../composables/useReplayPlayer.js';
+import { DEFAULT_GRID, botColor, drawArena } from '../utils/arenaRenderer.js';
+import demoReplay from '../assets/replays/demo-match.json';
 const CodeEditor = defineAsyncComponent(
   () => import('../components/CodeEditor.vue')
 );
 
 const { saveScript } = useScripts();
 const canvasRef = ref(null);
+const fileInputRef = ref(null);
 const arenaWidth = 800;
 const arenaHeight = 450;
-const gridCellSize = 50;
-const isRunning = ref(false);
-const tickRate = ref(60);
+const speeds = [0.5, 1, 2, 4];
 const saveState = ref('idle');
 const saveMessage = ref('');
 let canvasResizeObserver;
@@ -26,41 +28,65 @@ def on_tick(game):
         game.move_towards(enemy)
 `);
 
-const bots = ref([
-  {
-    id: 1,
-    name: 'Alpha-Guerrier',
-    class: 'Guerrier',
-    hp: 100,
-    maxHp: 100,
-    shield: 25,
-    color: '#2CCED2',
-  },
-  {
-    id: 2,
-    name: 'Omega-Tank',
-    class: 'Tank',
-    hp: 150,
-    maxHp: 150,
-    shield: 60,
-    color: '#F38071',
-  },
-]);
+const {
+  replay,
+  error: replayError,
+  index,
+  isPlaying,
+  isFinished,
+  speed,
+  currentFrame,
+  scene,
+  journal,
+  load,
+  setSpeed,
+  toggle,
+  reset,
+  stepForward,
+  stepBack,
+  nextTurn,
+  previousTurn,
+} = useReplayPlayer();
 
-const logs = ref([
+// En attendant l'endpoint de simulation (#32), on rejoue un match de démo.
+load(demoReplay);
+
+const grid = computed(() => replay.value?.grid ?? DEFAULT_GRID);
+const totalActions = computed(() =>
+  replay.value ? replay.value.frames.length - 1 : 0
+);
+const bots = computed(() => scene.value?.bots ?? []);
+const replayControls = [
   {
-    time: '00:00.000',
-    text: "Initialisation de l'arène tactique CodeArena 2D...",
+    id: 'btn-replay-prev-turn',
+    label: '⏮',
+    title: 'Tour précédent',
+    action: previousTurn,
   },
   {
-    time: '00:00.012',
-    text: 'Chargement des scripts de combat dans la sandbox Docker...',
+    id: 'btn-replay-prev',
+    label: '◀',
+    title: 'Action précédente',
+    action: stepBack,
   },
   {
-    time: '00:00.045',
-    text: "Bots prêts au combat. En attente du coup d'envoi.",
+    id: 'btn-replay-next',
+    label: '▶',
+    title: 'Action suivante',
+    action: stepForward,
   },
-]);
+  {
+    id: 'btn-replay-next-turn',
+    label: '⏭',
+    title: 'Tour suivant',
+    action: nextTurn,
+  },
+];
+const statusLabel = computed(() => {
+  if (isFinished.value) return 'Match terminé';
+  if (isPlaying.value) return `Lecture en cours (x${speed.value})`;
+  return 'En pause';
+});
 
 onMounted(() => {
   const canvas = canvasRef.value;
@@ -72,6 +98,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => canvasResizeObserver?.disconnect());
+
+watch(scene, () => renderArena());
 
 function drawResponsiveArena() {
   const canvas = canvasRef.value;
@@ -94,90 +122,20 @@ function drawResponsiveArena() {
     0
   );
 
-  drawArena(ctx, arenaWidth, arenaHeight);
+  renderArena();
 }
 
-function drawArena(ctx, width, height) {
-  ctx.fillStyle = '#2C363F';
-  ctx.fillRect(0, 0, width, height);
-
-  ctx.beginPath();
-  ctx.strokeStyle = '#3D4B54';
-  ctx.lineWidth = 1;
-  for (let x = 0; x <= width; x += gridCellSize) {
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, height);
-  }
-  for (let y = 0; y <= height; y += gridCellSize) {
-    ctx.moveTo(0, y);
-    ctx.lineTo(width, y);
-  }
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.strokeStyle = '#53636C';
-  ctx.lineWidth = 1.5;
-  for (let x = gridCellSize * 5; x < width; x += gridCellSize * 5) {
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, height);
-  }
-  for (let y = gridCellSize * 5; y < height; y += gridCellSize * 5) {
-    ctx.moveTo(0, y);
-    ctx.lineTo(width, y);
-  }
-  ctx.stroke();
-
-  // Draw demo bot A
-  ctx.save();
-  ctx.fillStyle = '#2CCED2';
-  ctx.shadowColor = '#2CCED2';
-  ctx.shadowBlur = 10;
-  ctx.beginPath();
-  ctx.arc(160, 200, 18, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  // Direction indicator A
-  ctx.strokeStyle = '#f8fafc';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(160, 200);
-  ctx.lineTo(190, 200);
-  ctx.stroke();
-
-  // Draw demo bot B
-  ctx.save();
-  ctx.fillStyle = '#F38071';
-  ctx.shadowColor = '#F38071';
-  ctx.shadowBlur = 10;
-  ctx.beginPath();
-  ctx.arc(640, 200, 22, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  // Direction indicator B
-  ctx.strokeStyle = '#f8fafc';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(640, 200);
-  ctx.lineTo(610, 200);
-  ctx.stroke();
+function renderArena() {
+  const ctx = canvasRef.value?.getContext('2d');
+  if (!ctx) return;
+  drawArena(ctx, arenaWidth, arenaHeight, grid.value, scene.value);
 }
 
-function toggleMatch() {
-  isRunning.value = !isRunning.value;
-  logs.value.unshift({
-    time: new Date().toLocaleTimeString(),
-    text: isRunning.value ? 'Combat démarré.' : 'Combat mis en pause.',
-  });
-}
-
-function resetMatch() {
-  isRunning.value = false;
-  logs.value.unshift({
-    time: new Date().toLocaleTimeString(),
-    text: 'Arène réinitialisée aux positions initiales.',
-  });
+async function handleReplayFile(event) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  load(await file.text());
+  event.target.value = '';
 }
 
 async function handleSaveCode() {
@@ -188,10 +146,6 @@ async function handleSaveCode() {
     await saveScript(botCode.value);
     saveState.value = 'saved';
     saveMessage.value = 'Code enregistré.';
-    logs.value.unshift({
-      time: new Date().toLocaleTimeString(),
-      text: 'Script du bot enregistré.',
-    });
   } catch (error) {
     saveState.value = 'error';
     saveMessage.value = error.message || "Impossible d'enregistrer le code.";
@@ -223,19 +177,26 @@ async function handleSaveCode() {
       <div class="flex items-center gap-3">
         <button
           id="btn-arena-toggle"
-          @click="toggleMatch"
-          class="px-4 py-2 rounded-lg font-semibold text-sm transition-all"
+          @click="toggle"
+          :disabled="!replay"
+          class="px-4 py-2 rounded-lg font-semibold text-sm transition-all disabled:opacity-50"
           :class="
-            isRunning
+            isPlaying
               ? 'bg-arena-amber hover:bg-arena-amber/80 text-arena-bg'
               : 'bg-arena-primary hover:bg-arena-soft text-arena-bg'
           "
         >
-          {{ isRunning ? '&#10074;&#10074; Pause' : '&#9654; D&eacute;marrer' }}
+          {{
+            isPlaying
+              ? '&#10074;&#10074; Pause'
+              : isFinished
+                ? '&#8635; Rejouer'
+                : '&#9654; D&eacute;marrer'
+          }}
         </button>
         <button
           id="btn-arena-reset"
-          @click="resetMatch"
+          @click="reset"
           class="px-4 py-2 rounded-lg font-semibold text-sm bg-arena-deep hover:bg-arena-surface text-slate-200 border border-arena-soft/20 transition-all"
         >
           &#8635; R&eacute;initialiser
@@ -254,7 +215,7 @@ async function handleSaveCode() {
           :width="arenaWidth"
           :height="arenaHeight"
           id="arena-canvas"
-          aria-label="Plateau tactique de 16 colonnes et 9 lignes"
+          :aria-label="`Plateau tactique de ${grid.width} colonnes et ${grid.height} lignes`"
           class="w-full max-w-full h-auto rounded-lg border border-arena-soft/20 shadow-inner bg-arena-bg"
         >
           Votre navigateur ne prend pas en charge l’élément Canvas.
@@ -263,19 +224,91 @@ async function handleSaveCode() {
         <div
           class="w-full flex items-center justify-between text-xs text-arena-soft/80 mt-3 px-1"
         >
-          <span>Plateau : 800 × 450 px · 16 × 9 cases de 50 px</span>
+          <span
+            >Plateau : {{ grid.width }} × {{ grid.height }} cases<template
+              v-if="replay"
+            >
+              · {{ replay.matchId }}</template
+            ></span
+          >
           <span class="flex items-center gap-1.5">
             <span
               class="w-2 h-2 rounded-full"
               :class="
-                isRunning
+                isPlaying
                   ? 'bg-arena-primary animate-pulse'
                   : 'bg-arena-soft/40'
               "
             ></span>
-            {{ isRunning ? "En cours d'exécution (60 FPS)" : 'En attente' }}
+            {{ statusLabel }}
           </span>
         </div>
+
+        <!-- Replay controls -->
+        <div
+          class="w-full flex flex-wrap items-center justify-between gap-3 mt-3 px-3 py-2 rounded-lg bg-arena-bg/60 border border-arena-soft/20"
+        >
+          <div class="flex items-center gap-1">
+            <button
+              v-for="ctrl in replayControls"
+              :key="ctrl.id"
+              :id="ctrl.id"
+              type="button"
+              :title="ctrl.title"
+              :aria-label="ctrl.title"
+              :disabled="!replay"
+              @click="ctrl.action()"
+              class="w-8 h-8 rounded-md text-sm text-slate-200 bg-arena-deep hover:bg-arena-surface border border-arena-soft/20 disabled:opacity-50 transition-colors"
+            >
+              {{ ctrl.label }}
+            </button>
+          </div>
+
+          <span class="text-xs text-arena-soft/80 font-mono">
+            <template v-if="currentFrame">
+              Action {{ index }} / {{ totalActions }}
+              <template v-if="currentFrame.round">
+                · Round {{ currentFrame.round }}</template
+              >
+            </template>
+          </span>
+
+          <div class="flex items-center gap-2">
+            <label for="replay-speed" class="text-xs text-arena-soft/80"
+              >Vitesse</label
+            >
+            <select
+              id="replay-speed"
+              :value="speed"
+              @change="setSpeed($event.target.value)"
+              class="text-xs bg-arena-deep text-slate-200 border border-arena-soft/20 rounded-md px-2 py-1"
+            >
+              <option v-for="s in speeds" :key="s" :value="s">x{{ s }}</option>
+            </select>
+            <button
+              id="btn-replay-load"
+              type="button"
+              @click="fileInputRef?.click()"
+              class="px-3 py-1.5 rounded-md text-xs font-semibold text-slate-200 bg-arena-deep hover:bg-arena-surface border border-arena-soft/20 transition-colors"
+            >
+              Charger un replay
+            </button>
+            <input
+              ref="fileInputRef"
+              type="file"
+              accept=".json,application/json"
+              class="hidden"
+              @change="handleReplayFile"
+            />
+          </div>
+        </div>
+        <p
+          v-if="replayError"
+          class="w-full mt-2 text-xs text-arena-pink"
+          role="alert"
+        >
+          {{ replayError }}
+        </p>
 
         <!-- Monaco Editor -->
         <div
@@ -347,7 +380,7 @@ async function handleSaveCode() {
             <div class="flex items-center justify-between">
               <span
                 class="font-bold text-sm text-white"
-                :style="{ color: bot.color }"
+                :style="{ color: botColor(bot.slot) }"
                 >{{ bot.name }}</span
               >
               <span
@@ -360,7 +393,7 @@ async function handleSaveCode() {
             <div class="space-y-1">
               <div class="flex justify-between text-xs text-arena-soft/80">
                 <span>Sant&eacute;</span>
-                <span>{{ bot.hp }} / {{ bot.maxHp }}</span>
+                <span>{{ Math.round(bot.hp) }} / {{ bot.maxHp }}</span>
               </div>
               <div
                 class="w-full bg-arena-surface h-2 rounded-full overflow-hidden"
@@ -375,15 +408,15 @@ async function handleSaveCode() {
             <!-- Shield Bar -->
             <div class="space-y-1">
               <div class="flex justify-between text-xs text-arena-soft/80">
-                <span>Bouclier</span>
-                <span>{{ bot.shield }}%</span>
+                <span>Points d&rsquo;action</span>
+                <span>{{ bot.ap }} / {{ bot.maxAp }}</span>
               </div>
               <div
                 class="w-full bg-arena-surface h-1.5 rounded-full overflow-hidden"
               >
                 <div
                   class="bg-arena-primary h-full rounded-full transition-all duration-300"
-                  :style="{ width: `${bot.shield}%` }"
+                  :style="{ width: `${(bot.ap / bot.maxAp) * 100}%` }"
                 ></div>
               </div>
             </div>
@@ -403,14 +436,15 @@ async function handleSaveCode() {
             class="bg-arena-bg rounded-lg p-3 font-mono text-xs text-arena-soft h-44 overflow-y-auto space-y-1.5 border border-arena-soft/20"
           >
             <div
-              v-for="(log, idx) in logs"
-              :key="idx"
+              v-for="entry in journal"
+              :key="entry.key"
               class="flex gap-2 leading-relaxed"
+              :class="entry.failed ? 'text-arena-pink' : ''"
             >
-              <span class="text-arena-primary select-none"
-                >[{{ log.time }}]</span
+              <span class="text-arena-primary select-none shrink-0"
+                >[{{ entry.label }}]</span
               >
-              <span>{{ log.text }}</span>
+              <span>{{ entry.text }}</span>
             </div>
           </div>
         </div>

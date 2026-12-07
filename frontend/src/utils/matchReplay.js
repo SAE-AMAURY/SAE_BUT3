@@ -40,6 +40,24 @@ function validate(log) {
   }
   if (!Array.isArray(log.rounds)) fail('champ "rounds" manquant.');
 
+  const width = log.metadata.grid?.width ?? 10;
+  const height = log.metadata.grid?.height ?? 10;
+  for (const obstacle of log.metadata.grid?.obstacles ?? []) {
+    const { x, y } = obstacle ?? {};
+    const valid =
+      Number.isInteger(x) &&
+      Number.isInteger(y) &&
+      x >= 0 &&
+      y >= 0 &&
+      x < width &&
+      y < height;
+    if (!valid) {
+      fail(
+        `obstacle invalide ${JSON.stringify(obstacle)} (grille ${width} x ${height}).`
+      );
+    }
+  }
+
   const botIds = new Set(log.metadata.bots.map((b) => b.id));
   for (const round of log.rounds) {
     if (!isObject(round) || !Number.isFinite(round.roundNumber)) {
