@@ -1,0 +1,369 @@
+"""Exécution sécurisée des scripts joueurs Python dans le Juge."""
+
+import io
+import sys
+
+from .engine import CombatLoop, Grid, MatchLogger
+
+SAFE_BUILTINS = {
+    'abs': abs,
+    'all': all,
+    'any': any,
+    'bool': bool,
+    'dict': dict,
+    'enumerate': enumerate,
+    'float': float,
+    'int': int,
+    'isinstance': isinstance,
+    'len': len,
+    'list': list,
+    'max': max,
+    'min': min,
+    'print': print,
+    'range': range,
+    'round': round,
+    'set': set,
+    'sorted': sorted,
+    'str': str,
+    'sum': sum,
+    'tuple': tuple,
+    'zip': zip,
+    'Exception': Exception,
+    'ValueError': ValueError,
+    'TypeError': TypeError,
+    'KeyError': KeyError,
+    'IndexError': IndexError,
+    'ZeroDivisionError': ZeroDivisionError,
+    'True': True,
+    'False': False,
+    'None': None,
+}
+
+MOVE_CANDIDATES = (
+    ('UP', 0, -1),
+    ('DOWN', 0, 1),
+    ('LEFT', -1, 0),
+    ('RIGHT', 1, 0),
+)
+
+
+class BotView(dict):
+    """Dictionnaire accessible également via attributs (bot.x, bot.hp)."""
+
+    def __getattr__(self, name):
+        try:
+            return self[name]
+        except KeyError as exc:
+            raise AttributeError(name) from exc
+
+
+def _build_bot_view(bot):
+    pos = bot.get('position') or {}
+    return BotView(
+        id=bot['id'],
+        name=bot['name'],
+        hp=bot['hp'],
+        maxHp=bot['maxHp'],
+        ap=bot['ap'],
+        maxAp=bot['maxAp'],
+        range=bot['range'],
+        damage=bot['damage'],
+        x=pos.get('x', 0),
+        y=pos.get('y', 0),
+        position=dict(pos) if pos else None,
+        direction=bot.get('direction', 'EAST'),
+        isAlive=bot.get('isAlive', True),
+        **{'class': bot.get('class')},
+    )
+
+
+def _extract_position(target):
+    if target is None:
+        return None
+    if isinstance(target, dict):
+        if isinstance(target.get('position'), dict):
+            return target['position']
+        if 'x' in target and 'y' in target:
+            return {'x': target['x'], 'y': target['y']}
+    return None
+
+
+class GameContext:
+    """API exposée à la fonction joueur def on_tick(game)."""
+
+    def __init__(self, self_bot, opponent_bot, grid, round_number):
+        self._raw_self = self_bot
+        self._raw_opponent = opponent_bot
+        self._grid = grid
+        self.round_number = round_number
+        self.self = _build_bot_view(self_bot)
+        self.me = self.self
+        self._queued_action = None
+
+    def nearest_enemy(self):
+        if not self._raw_opponent or not self._raw_opponent.get('isAlive', True):
+            return None
+        return _build_bot_view(self._raw_opponent)
+
+    def distance_to(self, target):
+        target_pos = _extract_position(target)
+        if not target_pos or not self._raw_self.get('position'):
+            return 999999
+        return self._grid.get_distance(self._raw_self['position'], target_pos)
+
+    def has_line_of_sight(self, target):
+        target_pos = _extract_position(target)
+        if not target_pos or not self._raw_self.get('position'):
+            return False
+        return self._grid.has_line_of_sight(self._raw_self['position'], target_pos)
+
+    def scan(self):
+        enemies = []
+        if self._raw_opponent and self._raw_opponent.get('isAlive', True):
+            enemies.append(_build_bot_view(self._raw_opponent))
+        return {
+            'roundNumber': self.round_number,
+            'self': self.self,
+            'enemies': enemies,
+            'grid': self._grid.get_snapshot(),
+        }
+
+    def move(self, direction):
+        action = {'type': 'MOVE', 'direction': str(direction).upper()}
+        self._queued_action = action
+        return action
+
+    def move_towards(self, target):
+        target_pos = _extract_position(target)
+        self_pos = self._raw_self.get('position')
+        if not target_pos or not self_pos:
+            return self.wait()
+
+        current_dist = self._grid.get_distance(self_pos, target_pos)
+        best_dir = None
+        best_dist = current_dist
+
+        for direction, dx, dy in MOVE_CANDIDATES:
+            nx = self_pos['x'] + dx
+            ny = self_pos['y'] + dy
+            if not self._grid.is_cell_free(nx, ny):
+                continue
+            next_dist = self._grid.get_distance({'x': nx, 'y': ny}, target_pos)
+            if next_dist < best_dist:
+                best_dist = next_dist
+                best_dir = direction
+
+        if best_dir is None:
+            for direction, dx, dy in MOVE_CANDIDATES:
+                nx = self_pos['x'] + dx
+                ny = self_pos['y'] + dy
+                if self._grid.is_cell_free(nx, ny):
+                    best_dir = direction
+                    break
+
+        if best_dir is None:
+            return self.wait()
+        return self.move(best_dir)
+
+    def attack(self, target=None):
+        action = {'type': 'ATTACK'}
+        if isinstance(target, dict) and target.get('id'):
+            action['targetId'] = target['id']
+        self._queued_action = action
+        return action
+
+    def wait(self):
+        action = {'type': 'PASS'}
+        self._queued_action = action
+        return action
+
+    def pass_turn(self):
+        return self.wait()
+
+
+def compile_bot_script(code):
+    """Compile un script joueur et retourne (on_tick_fn, compile_error)."""
+    if not isinstance(code, str) or not code.strip():
+        return None, 'Script joueur vide'
+
+    namespace = {'__builtins__': SAFE_BUILTINS}
+    captured_out = io.StringIO()
+    old_stdout = sys.stdout
+    try:
+        sys.stdout = captured_out
+        compiled = compile(code, '<bot_script>', 'exec')
+        exec(compiled, namespace, namespace)
+    except Exception as exc:
+        return None, str(exc)
+    finally:
+        sys.stdout = old_stdout
+
+    on_tick = namespace.get('on_tick')
+    if not callable(on_tick):
+        return None, 'Fonction on_tick(game) introuvable'
+
+    return on_tick, None
+
+
+def _bot_states_snapshot(bot1, bot2):
+    return [
+        {
+            'id': b['id'],
+            'hp': b['hp'],
+            'ap': b['ap'],
+            'position': dict(b['position']) if b.get('position') else None,
+            'direction': b.get('direction', 'EAST'),
+            'isAlive': b.get('isAlive', True),
+        }
+        for b in (bot1, bot2)
+    ]
+
+
+def _normalize_action(returned, queued):
+    candidate = returned if isinstance(returned, dict) else queued
+    if not isinstance(candidate, dict) or 'type' not in candidate:
+        return {'type': 'PASS'}
+    action = dict(candidate)
+    action['type'] = str(action['type']).upper()
+    return action
+
+
+def run_match(payload):
+    """Exécute un match complet à partir du payload JSON transmis au Juge."""
+    if not isinstance(payload, dict):
+        raise ValueError('Payload de match invalide')
+
+    grid_opts = payload.get('gridOptions') or {}
+    grid = Grid(
+        width=grid_opts.get('width', 10),
+        height=grid_opts.get('height', 6),
+        obstacles=grid_opts.get('obstacles') or [],
+    )
+
+    bot1 = dict(payload.get('bot1') or {'id': 'bot1', 'name': 'Bot 1', 'class': 'Guerrier'})
+    bot2 = dict(payload.get('bot2') or {'id': 'bot2', 'name': 'Bot 2', 'class': 'Guerrier'})
+    bot1.setdefault('id', 'bot1')
+    bot2.setdefault('id', 'bot2')
+
+    max_rounds = payload.get('maxRounds') or 50
+    match_id = payload.get('matchId')
+
+    combat = CombatLoop(grid=grid, bot1=bot1, bot2=bot2, max_rounds=max_rounds)
+    combat.init_combat()
+
+    logger = MatchLogger(match_id=match_id)
+    logger.start_match(match_id=match_id, grid=grid, bots=[bot1, bot2], max_rounds=max_rounds)
+
+    fn1, err1 = compile_bot_script(payload.get('code1', ''))
+    fn2, err2 = compile_bot_script(payload.get('code2', ''))
+
+    while not combat.is_game_over() and combat.round_number <= max_rounds:
+        round_number = combat.round_number
+        logger.start_round(round_number)
+
+        active_bot = combat.active_bot
+        is_bot1 = active_bot['id'] == bot1['id']
+        decision_fn = fn1 if is_bot1 else fn2
+        compile_err = err1 if is_bot1 else err2
+        opponent = combat.get_opponent(active_bot['id'])
+
+        runtime_error = compile_err
+        action = {'type': 'PASS'}
+
+        if callable(decision_fn):
+            ctx = GameContext(active_bot, opponent, grid, round_number)
+            captured_out = io.StringIO()
+            old_stdout = sys.stdout
+            try:
+                sys.stdout = captured_out
+                returned = decision_fn(ctx)
+                action = _normalize_action(returned, ctx._queued_action)
+            except Exception as exc:
+                runtime_error = str(exc)
+                action = {'type': 'PASS'}
+            finally:
+                sys.stdout = old_stdout
+
+        previous_pos = dict(active_bot['position']) if active_bot.get('position') else None
+        result = combat.execute_action(active_bot['id'], action)
+        if runtime_error:
+            result['botError'] = runtime_error
+
+        events = []
+        if result.get('success'):
+            if action['type'] == 'MOVE':
+                events.append(
+                    {
+                        'type': 'BOT_MOVED',
+                        'botId': active_bot['id'],
+                        'from': previous_pos,
+                        'to': dict(active_bot['position']),
+                        'direction': active_bot['direction'],
+                    }
+                )
+            elif action['type'] == 'ATTACK':
+                events.append(
+                    {
+                        'type': 'ATTACK_RESOLVED',
+                        'attackerId': active_bot['id'],
+                        'targetId': opponent['id'] if opponent else None,
+                        'damage': result.get('damage'),
+                        'remainingHp': opponent['hp'] if opponent else None,
+                    }
+                )
+                if result.get('elimination'):
+                    events.append(
+                        {
+                            'type': 'BOT_ELIMINATED',
+                            'botId': opponent['id'] if opponent else None,
+                            'eliminatedBy': active_bot['id'],
+                        }
+                    )
+            elif action['type'] == 'PASS':
+                events.append({'type': 'TURN_PASSED', 'botId': active_bot['id']})
+        else:
+            if result.get('reason') == 'LINE_OF_SIGHT_BLOCKED':
+                events.append(
+                    {
+                        'type': 'ATTACK_BLOCKED',
+                        'attackerId': active_bot['id'],
+                        'targetId': opponent['id'] if opponent else None,
+                        'reason': 'LINE_OF_SIGHT_BLOCKED',
+                    }
+                )
+            # Évite toute boucle infinie si le bot demande une action illégale
+            if not combat.is_game_over():
+                active_bot['ap'] = 0
+                combat.next_turn()
+
+        logger.log_turn(
+            bot_id=active_bot['id'],
+            action=action,
+            result=result,
+            events=events,
+            bot_states=_bot_states_snapshot(bot1, bot2),
+        )
+
+    finish_reason = combat.finish_reason or (
+        'ELIMINATION' if combat.winner else 'MAX_ROUNDS_REACHED'
+    )
+    logger.end_match(
+        winner_id=combat.winner['id'] if combat.winner else None,
+        reason=finish_reason,
+        final_bots=_bot_states_snapshot(bot1, bot2),
+    )
+
+    winner_summary = None
+    if combat.winner:
+        winner_summary = {
+            'id': combat.winner['id'],
+            'name': combat.winner['name'],
+            'class': combat.winner['class'],
+            'hp': combat.winner['hp'],
+        }
+
+    return {
+        'log': logger.log,
+        'winner': winner_summary,
+        'finishReason': finish_reason,
+    }

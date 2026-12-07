@@ -18,3 +18,7 @@ pgdata/
 .env
 .env.local
 tmp/
+
+# Python
+__pycache__/
+*.pyc

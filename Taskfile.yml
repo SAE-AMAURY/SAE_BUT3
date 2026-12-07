@@ -64,6 +64,24 @@ tasks:
       - echo "Exécution des tests unitaires backend..."
       - node --test backend/tests/*.test.js
 
+  test:sandbox:
+    desc: "Lance les tests unitaires de la sandbox Dockerode"
+    cmds:
+      - echo "Exécution des tests unitaires sandbox..."
+      - node --test backend/tests/sandbox.test.js
+
+  test:judge:
+    desc: "Lance les tests unitaires du Juge Python de la sandbox"
+    cmds:
+      - echo "Exécution des tests du Juge Python..."
+      - python3 -B -m unittest discover -s sandbox/tests -v
+
+  test:sandbox:integration:
+    desc: "Exécute les tests d'intégration réels de la sandbox Docker"
+    cmds:
+      - echo "Exécution des tests d'intégration Docker Sandbox..."
+      - node --test backend/tests/integration/sandbox.integration.test.js
+
 
   test:e2e:
     desc: "Exécute les tests fonctionnels E2E (Playwright)"

@@ -11,6 +11,9 @@ const SUPPORTED_LANGUAGES = {
  * Exécute un script dynamique (Python ou JavaScript) avec gestion de timeout basique.
  * PoC pour l'Issue #24.
  *
+ * @deprecated Remplacé pour l'arbitrage des matchs par `sandboxService.js` (Issues #38 & #39).
+ * Conservé uniquement pour la rétrocompatibilité des tests du PoC #24.
+ *
  * @param {Object} params
  * @param {string} params.code - Code source à exécuter
  * @param {string} params.language - 'python' ou 'javascript'
