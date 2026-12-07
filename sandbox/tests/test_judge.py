@@ -1,0 +1,218 @@
+import json
+import os
+import subprocess
+import sys
+import unittest
+
+SANDBOX_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+JUDGE_MAIN = os.path.join(SANDBOX_DIR, 'judge', 'main.py')
+
+if SANDBOX_DIR not in sys.path:
+    sys.path.insert(0, SANDBOX_DIR)
+
+
+class TestSandboxJudge(unittest.TestCase):
+    def _base_payload(self, code1, code2, grid_options=None, max_rounds=20):
+        return {
+            'matchId': 'match_test_1',
+            'maxRounds': max_rounds,
+            'gridOptions': grid_options or {'width': 10, 'height': 6, 'obstacles': []},
+            'bot1': {
+                'id': 'bot1',
+                'name': 'Alpha',
+                'class': 'Guerrier',
+                'maxHp': 100,
+                'hp': 100,
+                'range': 1,
+                'damage': 25,
+                'maxAp': 3,
+            },
+            'bot2': {
+                'id': 'bot2',
+                'name': 'Omega',
+                'class': 'Guerrier',
+                'maxHp': 100,
+                'hp': 100,
+                'range': 1,
+                'damage': 25,
+                'maxAp': 3,
+            },
+            'code1': code1,
+            'code2': code2,
+        }
+
+    def test_full_match_and_logger_schema_parity(self):
+        from judge import run_match
+
+        code1 = """
+def on_tick(game):
+    enemy = game.nearest_enemy()
+    if not enemy:
+        game.wait()
+        return
+    if game.distance_to(enemy) <= game.self.range and game.has_line_of_sight(enemy):
+        game.attack(enemy)
+    else:
+        game.move_towards(enemy)
+"""
+        code2 = """
+def on_tick(game):
+    game.wait()
+"""
+        payload = self._base_payload(code1, code2, max_rounds=30)
+        result = run_match(payload)
+
+        self.assertIn('log', result)
+        self.assertIn('winner', result)
+        self.assertIn('finishReason', result)
+        self.assertEqual(result['finishReason'], 'ELIMINATION')
+        self.assertIsNotNone(result['winner'])
+        self.assertEqual(result['winner']['id'], 'bot1')
+
+        log = result['log']
+        self.assertEqual(log['metadata']['matchId'], 'match_test_1')
+        self.assertEqual(log['metadata']['maxRounds'], 30)
+        self.assertEqual(log['metadata']['grid']['width'], 10)
+        self.assertEqual(log['metadata']['grid']['height'], 6)
+        self.assertEqual(len(log['metadata']['bots']), 2)
+        self.assertGreater(len(log['rounds']), 0)
+
+        first_turn = log['rounds'][0]['turns'][0]
+        self.assertIn('step', first_turn)
+        self.assertIn('botId', first_turn)
+        self.assertIn('action', first_turn)
+        self.assertIn('result', first_turn)
+        self.assertIn('events', first_turn)
+        self.assertIn('snapshot', first_turn)
+
+        self.assertEqual(log['result']['winnerId'], 'bot1')
+        self.assertEqual(log['result']['reason'], 'ELIMINATION')
+        self.assertEqual(len(log['result']['finalBots']), 2)
+
+    def test_explicit_return_and_dict_key_access_supported(self):
+        from judge import run_match
+
+        code1 = """
+def on_tick(game):
+    enemy = game.nearest_enemy()
+    scan_data = game.scan()
+    if scan_data['roundNumber'] >= 1 and enemy['x'] > game.me['x']:
+        if game.distance_to(enemy) <= game.me.range:
+            return {'type': 'ATTACK'}
+        return {'type': 'MOVE', 'direction': 'RIGHT'}
+    return game.wait()
+"""
+        code2 = "def on_tick(game):\n    return {'type': 'PASS'}\n"
+        payload = self._base_payload(code1, code2, max_rounds=25)
+        result = run_match(payload)
+
+        self.assertEqual(result['finishReason'], 'ELIMINATION')
+        self.assertEqual(result['winner']['id'], 'bot1')
+
+    def test_line_of_sight_blocks_sniper_shot_behind_obstacle(self):
+        from judge import run_match
+
+        code1 = """
+def on_tick(game):
+    return {'type': 'ATTACK'}
+"""
+        code2 = """
+def on_tick(game):
+    game.wait()
+"""
+        payload = self._base_payload(
+            code1,
+            code2,
+            grid_options={
+                'width': 6,
+                'height': 3,
+                'obstacles': [{'x': 2, 'y': 1}],
+            },
+            max_rounds=2,
+        )
+        payload['bot1']['class'] = 'Sniper'
+        payload['bot1']['range'] = 5
+        payload['bot1']['damage'] = 35
+
+        result = run_match(payload)
+
+        self.assertEqual(result['finishReason'], 'MAX_ROUNDS_REACHED')
+        self.assertIsNone(result['winner'])
+        first_turn = result['log']['rounds'][0]['turns'][0]
+        self.assertFalse(first_turn['result']['success'])
+        self.assertEqual(first_turn['result']['reason'], 'LINE_OF_SIGHT_BLOCKED')
+
+    def test_line_of_sight_diagonal_corner_parity(self):
+        from judge.engine import has_line_of_sight
+
+        obstacles = {(2, 1), (1, 2)}
+        self.assertFalse(
+            has_line_of_sight(
+                {'x': 1, 'y': 1},
+                {'x': 2, 'y': 2},
+                width=5,
+                height=5,
+                is_obstacle=lambda x, y: (x, y) in obstacles,
+            )
+        )
+
+        single_corner = {(2, 1)}
+        self.assertTrue(
+            has_line_of_sight(
+                {'x': 1, 'y': 1},
+                {'x': 2, 'y': 2},
+                width=5,
+                height=5,
+                is_obstacle=lambda x, y: (x, y) in single_corner,
+            )
+        )
+
+    def test_player_error_and_restricted_builtins_do_not_crash_judge(self):
+        from judge import run_match
+
+        bad_code = """
+def on_tick(game):
+    f = open('/etc/passwd', 'r')
+    return {'type': 'PASS'}
+"""
+        import_code = """
+def on_tick(game):
+    os = __import__('os')
+    return {'type': 'PASS'}
+"""
+        payload = self._base_payload(bad_code, import_code, max_rounds=2)
+        result = run_match(payload)
+
+        self.assertEqual(result['finishReason'], 'MAX_ROUNDS_REACHED')
+        self.assertIsNone(result['winner'])
+        turn_bot1 = result['log']['rounds'][0]['turns'][0]
+        self.assertEqual(turn_bot1['action']['type'], 'PASS')
+
+    def test_cli_entrypoint_isolates_player_print_from_json_stdout(self):
+        code1 = """
+def on_tick(game):
+    print("debug noise from bot1")
+    game.wait()
+"""
+        code2 = """
+def on_tick(game):
+    print("debug noise from bot2")
+    game.wait()
+"""
+        payload = self._base_payload(code1, code2, max_rounds=2)
+        proc = subprocess.run(
+            [sys.executable, '-I', '-u', JUDGE_MAIN],
+            input=json.dumps(payload),
+            text=True,
+            capture_output=True,
+            timeout=5,
+        )
+
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        parsed = json.loads(proc.stdout)
+        self.assertEqual(parsed['finishReason'], 'MAX_ROUNDS_REACHED')
+        self.assertIn('rounds', parsed['log'])
+
+
+if __name__ == '__main__':
+    unittest.main()
