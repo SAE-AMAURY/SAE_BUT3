@@ -16,6 +16,7 @@ erDiagram
         string email
         string password
         int elo_rank
+        int selected_class_id FK
     }
     MATCH {
         int match_id PK
@@ -26,9 +27,12 @@ erDiagram
     GAME_CLASS {
         int class_id PK
         string name
+        string description
         int base_health
         int base_range
         int base_damage
+        int base_action_points
+        jsonb available_functions
     }
     MISSION_PROGRESSION {
         int mission_id PK
@@ -39,6 +43,7 @@ erDiagram
         int script_id PK
         text code_content
         int round_number
+        timestamp updated_at
     }
 
     %% Relationships
@@ -63,15 +68,19 @@ Le schéma relationnel traduit les entités et relations ci-dessus dans PostgreS
    **username** VARCHAR(50) NOT NULL UNIQUE,
    **email** VARCHAR(255) NOT NULL UNIQUE,
    **password** VARCHAR(255) NOT NULL,
-   **elo_rank** INT NOT NULL DEFAULT 1000
+   **elo_rank** INT NOT NULL DEFAULT 1000,
+   #selected_class_id INT NULL REFERENCES CLASS(class_id) ON DELETE SET NULL
 )
 
 2. **CLASS** (
    <u>class_id</u> SERIAL,
-   **name** VARCHAR(50) NOT NULL,
-   **base_health** INT NOT NULL,
-   **base_range** INT NOT NULL,
-   **base_damage** INT NOT NULL,
+   **name** VARCHAR(50) NOT NULL UNIQUE,
+   **description** TEXT NOT NULL DEFAULT '',
+   **base_health** INT NOT NULL CHECK (> 0),
+   **base_range** INT NOT NULL CHECK (> 0),
+   **base_damage** INT NOT NULL CHECK (> 0),
+   **base_action_points** INT NOT NULL DEFAULT 3 CHECK (> 0),
+   **available_functions** JSONB NOT NULL DEFAULT '[]'::jsonb,
    #required_mission_id INT NULL REFERENCES MISSION_PROGRESSION(mission_id) ON DELETE SET NULL
 )
 
@@ -100,11 +109,12 @@ Le schéma relationnel traduit les entités et relations ci-dessus dans PostgreS
 
 6. **SCRIPT** (
    <u>script_id</u> SERIAL,
-   #match_id INT NOT NULL REFERENCES MATCH(match_id) ON DELETE CASCADE,
+   #match_id INT NULL REFERENCES MATCH(match_id) ON DELETE CASCADE,
    #player_id INT NOT NULL REFERENCES USER(player_id) ON DELETE CASCADE,
-   #class_id INT NOT NULL REFERENCES CLASS(class_id) ON DELETE CASCADE,
+   #class_id INT NULL REFERENCES CLASS(class_id) ON DELETE SET NULL,
    **code_content** TEXT NOT NULL,
-   **round_number** INT NOT NULL CHECK (round_number > 0)
+   **round_number** INT NOT NULL DEFAULT 1 CHECK (round_number > 0),
+   **updated_at** TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 )
 
 ---
