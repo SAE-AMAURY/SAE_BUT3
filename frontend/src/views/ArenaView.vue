@@ -405,7 +405,7 @@ async function handleSaveCode() {
               </div>
             </div>
 
-            <!-- Shield Bar -->
+            <!-- Action Points Bar -->
             <div class="space-y-1">
               <div class="flex justify-between text-xs text-arena-soft/80">
                 <span>Points d&rsquo;action</span>
