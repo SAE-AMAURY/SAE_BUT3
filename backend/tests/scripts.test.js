@@ -57,21 +57,20 @@ function sendHttpRequest(baseUrl, method, pathname, { token, body } = {}) {
     }
 
     const req = http.request(url, { method, headers }, (res) => {
-        let raw = '';
-        res.on('data', (chunk) => {
-          raw += chunk;
-        });
-        res.on('end', () => {
-          let parsed = null;
-          try {
-            parsed = raw ? JSON.parse(raw) : null;
-          } catch {
-            parsed = raw;
-          }
-          resolve({ status: res.statusCode, body: parsed });
-        });
-      }
-    );
+      let raw = '';
+      res.on('data', (chunk) => {
+        raw += chunk;
+      });
+      res.on('end', () => {
+        let parsed = null;
+        try {
+          parsed = raw ? JSON.parse(raw) : null;
+        } catch {
+          parsed = raw;
+        }
+        resolve({ status: res.statusCode, body: parsed });
+      });
+    });
 
     req.on('error', reject);
     if (payload !== null) {

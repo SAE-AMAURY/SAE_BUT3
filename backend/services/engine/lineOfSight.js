@@ -5,9 +5,7 @@
 
 function isValidGridPoint(point) {
   return (
-    Boolean(point) &&
-    Number.isInteger(point.x) &&
-    Number.isInteger(point.y)
+    Boolean(point) && Number.isInteger(point.x) && Number.isInteger(point.y)
   );
 }
 
@@ -15,9 +13,7 @@ function isWithinDimensions(point, width, height) {
   if (!Number.isInteger(width) || !Number.isInteger(height)) {
     return true;
   }
-  return (
-    point.x >= 0 && point.x < width && point.y >= 0 && point.y < height
-  );
+  return point.x >= 0 && point.x < width && point.y >= 0 && point.y < height;
 }
 
 /**
@@ -96,11 +92,7 @@ export function getLineOfSightTrace(posA, posB) {
  * @param {Function} [options.isObstacle]
  * @returns {boolean}
  */
-export function hasLineOfSight(
-  posA,
-  posB,
-  { width, height, isObstacle } = {}
-) {
+export function hasLineOfSight(posA, posB, { width, height, isObstacle } = {}) {
   if (!isValidGridPoint(posA) || !isValidGridPoint(posB)) {
     return false;
   }

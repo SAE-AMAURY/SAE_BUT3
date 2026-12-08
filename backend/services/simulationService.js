@@ -273,6 +273,12 @@ function manhattanDistance(posA, posB) {
   return Math.abs(posA.x - posB.x) + Math.abs(posA.y - posB.y);
 }
 
+function squaredEuclideanDistance(posA, posB) {
+  const dx = posA.x - posB.x;
+  const dy = posA.y - posB.y;
+  return dx * dx + dy * dy;
+}
+
 function buildGridOccupancy(grid) {
   const obstacleSet = new Set(
     (grid.obstacles || []).map((o) => `${o.x},${o.y}`)
@@ -303,6 +309,7 @@ function findBestMove(self, opponent, grid, mode) {
 
   let bestDirection = null;
   let bestScore = currentDist;
+  let bestTieBreaker = null;
 
   for (const candidate of MOVE_DELTAS) {
     const nx = self.position.x + candidate.dx;
@@ -316,12 +323,29 @@ function findBestMove(self, opponent, grid, mode) {
       continue;
     }
 
-    const nextDist = manhattanDistance({ x: nx, y: ny }, opponent.position);
-    if (mode === 'APPROACH' && nextDist < bestScore) {
+    const nextPos = { x: nx, y: ny };
+    const nextDist = manhattanDistance(nextPos, opponent.position);
+    const nextEuclidSq = squaredEuclideanDistance(nextPos, opponent.position);
+
+    if (
+      mode === 'APPROACH' &&
+      nextDist < currentDist &&
+      (bestDirection === null ||
+        nextDist < bestScore ||
+        (nextDist === bestScore && nextEuclidSq < bestTieBreaker))
+    ) {
       bestScore = nextDist;
+      bestTieBreaker = nextEuclidSq;
       bestDirection = candidate.direction;
-    } else if (mode === 'RETREAT' && nextDist > bestScore) {
+    } else if (
+      mode === 'RETREAT' &&
+      nextDist > currentDist &&
+      (bestDirection === null ||
+        nextDist > bestScore ||
+        (nextDist === bestScore && nextEuclidSq > bestTieBreaker))
+    ) {
       bestScore = nextDist;
+      bestTieBreaker = nextEuclidSq;
       bestDirection = candidate.direction;
     }
   }
@@ -620,8 +644,7 @@ export function createSimulationService({
               hp: result.winner.hp,
             }
           : null,
-        finishReason:
-          result.finishReason || result.log?.result?.reason || null,
+        finishReason: result.finishReason || result.log?.result?.reason || null,
         log: result.log,
       };
     },

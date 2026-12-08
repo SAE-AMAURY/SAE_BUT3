@@ -1,0 +1,20 @@
+[Unit]
+Description=CodeArena Backend API (Node.js)
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+Type=simple
+User=opc
+Group=opc
+SupplementaryGroups=docker
+WorkingDirectory=/opt/codearena/backend
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node /opt/codearena/backend/index.js
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
