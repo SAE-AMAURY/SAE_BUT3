@@ -46,9 +46,11 @@ sudo firewall-cmd --list-all
 ```bash
 # Mise à jour et outils de base + Nginx + SELinux tools
 sudo dnf update -y
-sudo dnf install -y git curl nginx oracle-epel-release-el9 policycoreutils-python-utils dnf-plugins-core
+sudo dnf install -y git curl nginx policycoreutils-python-utils dnf-plugins-core
 
-# Certbot pour Let's Encrypt
+# Activer CodeReady Builder + EPEL 9 officiel pour Certbot
+sudo dnf config-manager --set-enabled ol9_codeready_builder
+sudo dnf install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-9.noarch.rpm
 sudo dnf install -y certbot python3-certbot-nginx
 
 # Node.js 20 LTS
