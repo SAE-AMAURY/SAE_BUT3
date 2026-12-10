@@ -1,0 +1,1573 @@
+{
+  "metadata": {
+    "matchId": "demo-match",
+    "date": "2026-01-01T00:00:00.000Z",
+    "maxRounds": 30,
+    "grid": {
+      "width": 12,
+      "height": 7,
+      "obstacles": [
+        {
+          "x": 5,
+          "y": 2
+        },
+        {
+          "x": 5,
+          "y": 3
+        },
+        {
+          "x": 6,
+          "y": 3
+        },
+        {
+          "x": 6,
+          "y": 4
+        },
+        {
+          "x": 9,
+          "y": 1
+        },
+        {
+          "x": 9,
+          "y": 5
+        },
+        {
+          "x": 2,
+          "y": 5
+        }
+      ]
+    },
+    "bots": [
+      {
+        "id": "bot-alpha",
+        "name": "Alpha-Tank",
+        "class": "Tank",
+        "maxHp": 160,
+        "range": 1,
+        "damage": 15,
+        "maxAp": 3,
+        "initialPosition": {
+          "x": 1,
+          "y": 3
+        },
+        "initialDirection": "EAST"
+      },
+      {
+        "id": "bot-omega",
+        "name": "Omega-Sniper",
+        "class": "Sniper",
+        "maxHp": 70,
+        "range": 4,
+        "damage": 35,
+        "maxAp": 3,
+        "initialPosition": {
+          "x": 10,
+          "y": 3
+        },
+        "initialDirection": "WEST"
+      }
+    ]
+  },
+  "rounds": [
+    {
+      "roundNumber": 1,
+      "turns": [
+        {
+          "step": 1,
+          "botId": "bot-alpha",
+          "action": {
+            "type": "MOVE",
+            "direction": "RIGHT"
+          },
+          "result": {
+            "success": true,
+            "action": "MOVE",
+            "position": {
+              "x": 2,
+              "y": 3
+            },
+            "apRemaining": 2
+          },
+          "events": [
+            {
+              "type": "BOT_MOVED",
+              "botId": "bot-alpha",
+              "from": {
+                "x": 1,
+                "y": 3
+              },
+              "to": {
+                "x": 2,
+                "y": 3
+              },
+              "direction": "RIGHT"
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 160,
+              "ap": 2,
+              "position": {
+                "x": 2,
+                "y": 3
+              },
+              "direction": "RIGHT",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 70,
+              "ap": 3,
+              "position": {
+                "x": 10,
+                "y": 3
+              },
+              "direction": "WEST",
+              "isAlive": true
+            }
+          ]
+        },
+        {
+          "step": 2,
+          "botId": "bot-alpha",
+          "action": {
+            "type": "MOVE",
+            "direction": "RIGHT"
+          },
+          "result": {
+            "success": true,
+            "action": "MOVE",
+            "position": {
+              "x": 3,
+              "y": 3
+            },
+            "apRemaining": 1
+          },
+          "events": [
+            {
+              "type": "BOT_MOVED",
+              "botId": "bot-alpha",
+              "from": {
+                "x": 2,
+                "y": 3
+              },
+              "to": {
+                "x": 3,
+                "y": 3
+              },
+              "direction": "RIGHT"
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 160,
+              "ap": 1,
+              "position": {
+                "x": 3,
+                "y": 3
+              },
+              "direction": "RIGHT",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 70,
+              "ap": 3,
+              "position": {
+                "x": 10,
+                "y": 3
+              },
+              "direction": "WEST",
+              "isAlive": true
+            }
+          ]
+        },
+        {
+          "step": 3,
+          "botId": "bot-alpha",
+          "action": {
+            "type": "MOVE",
+            "direction": "RIGHT"
+          },
+          "result": {
+            "success": true,
+            "action": "MOVE",
+            "position": {
+              "x": 4,
+              "y": 3
+            },
+            "apRemaining": 0
+          },
+          "events": [
+            {
+              "type": "BOT_MOVED",
+              "botId": "bot-alpha",
+              "from": {
+                "x": 3,
+                "y": 3
+              },
+              "to": {
+                "x": 4,
+                "y": 3
+              },
+              "direction": "RIGHT"
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 160,
+              "ap": 0,
+              "position": {
+                "x": 4,
+                "y": 3
+              },
+              "direction": "RIGHT",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 70,
+              "ap": 3,
+              "position": {
+                "x": 10,
+                "y": 3
+              },
+              "direction": "WEST",
+              "isAlive": true
+            }
+          ]
+        },
+        {
+          "step": 4,
+          "botId": "bot-omega",
+          "action": {
+            "type": "MOVE",
+            "direction": "LEFT"
+          },
+          "result": {
+            "success": true,
+            "action": "MOVE",
+            "position": {
+              "x": 9,
+              "y": 3
+            },
+            "apRemaining": 2
+          },
+          "events": [
+            {
+              "type": "BOT_MOVED",
+              "botId": "bot-omega",
+              "from": {
+                "x": 10,
+                "y": 3
+              },
+              "to": {
+                "x": 9,
+                "y": 3
+              },
+              "direction": "LEFT"
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 160,
+              "ap": 0,
+              "position": {
+                "x": 4,
+                "y": 3
+              },
+              "direction": "RIGHT",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 70,
+              "ap": 2,
+              "position": {
+                "x": 9,
+                "y": 3
+              },
+              "direction": "LEFT",
+              "isAlive": true
+            }
+          ]
+        },
+        {
+          "step": 5,
+          "botId": "bot-omega",
+          "action": {
+            "type": "MOVE",
+            "direction": "LEFT"
+          },
+          "result": {
+            "success": true,
+            "action": "MOVE",
+            "position": {
+              "x": 8,
+              "y": 3
+            },
+            "apRemaining": 1
+          },
+          "events": [
+            {
+              "type": "BOT_MOVED",
+              "botId": "bot-omega",
+              "from": {
+                "x": 9,
+                "y": 3
+              },
+              "to": {
+                "x": 8,
+                "y": 3
+              },
+              "direction": "LEFT"
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 160,
+              "ap": 0,
+              "position": {
+                "x": 4,
+                "y": 3
+              },
+              "direction": "RIGHT",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 70,
+              "ap": 1,
+              "position": {
+                "x": 8,
+                "y": 3
+              },
+              "direction": "LEFT",
+              "isAlive": true
+            }
+          ]
+        },
+        {
+          "step": 6,
+          "botId": "bot-omega",
+          "action": {
+            "type": "MOVE",
+            "direction": "UP"
+          },
+          "result": {
+            "success": true,
+            "action": "MOVE",
+            "position": {
+              "x": 8,
+              "y": 2
+            },
+            "apRemaining": 3
+          },
+          "events": [
+            {
+              "type": "BOT_MOVED",
+              "botId": "bot-omega",
+              "from": {
+                "x": 8,
+                "y": 3
+              },
+              "to": {
+                "x": 8,
+                "y": 2
+              },
+              "direction": "UP"
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 160,
+              "ap": 3,
+              "position": {
+                "x": 4,
+                "y": 3
+              },
+              "direction": "RIGHT",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 70,
+              "ap": 3,
+              "position": {
+                "x": 8,
+                "y": 2
+              },
+              "direction": "UP",
+              "isAlive": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "roundNumber": 2,
+      "turns": [
+        {
+          "step": 7,
+          "botId": "bot-alpha",
+          "action": {
+            "type": "MOVE",
+            "direction": "UP"
+          },
+          "result": {
+            "success": true,
+            "action": "MOVE",
+            "position": {
+              "x": 4,
+              "y": 2
+            },
+            "apRemaining": 2
+          },
+          "events": [
+            {
+              "type": "BOT_MOVED",
+              "botId": "bot-alpha",
+              "from": {
+                "x": 4,
+                "y": 3
+              },
+              "to": {
+                "x": 4,
+                "y": 2
+              },
+              "direction": "UP"
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 160,
+              "ap": 2,
+              "position": {
+                "x": 4,
+                "y": 2
+              },
+              "direction": "UP",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 70,
+              "ap": 3,
+              "position": {
+                "x": 8,
+                "y": 2
+              },
+              "direction": "UP",
+              "isAlive": true
+            }
+          ]
+        },
+        {
+          "step": 8,
+          "botId": "bot-alpha",
+          "action": {
+            "type": "PASS"
+          },
+          "result": {
+            "success": true,
+            "action": "PASS"
+          },
+          "events": [
+            {
+              "type": "TURN_PASSED",
+              "botId": "bot-alpha"
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 160,
+              "ap": 0,
+              "position": {
+                "x": 4,
+                "y": 2
+              },
+              "direction": "UP",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 70,
+              "ap": 3,
+              "position": {
+                "x": 8,
+                "y": 2
+              },
+              "direction": "UP",
+              "isAlive": true
+            }
+          ]
+        },
+        {
+          "step": 9,
+          "botId": "bot-omega",
+          "action": {
+            "type": "ATTACK",
+            "targetId": "bot-alpha"
+          },
+          "result": {
+            "success": true,
+            "action": "ATTACK",
+            "targetId": "bot-alpha",
+            "damage": 35,
+            "targetHp": 125,
+            "apRemaining": 1,
+            "elimination": false
+          },
+          "events": [
+            {
+              "type": "ATTACK_RESOLVED",
+              "attackerId": "bot-omega",
+              "targetId": "bot-alpha",
+              "damage": 35,
+              "remainingHp": 125
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 125,
+              "ap": 0,
+              "position": {
+                "x": 4,
+                "y": 2
+              },
+              "direction": "UP",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 70,
+              "ap": 1,
+              "position": {
+                "x": 8,
+                "y": 2
+              },
+              "direction": "UP",
+              "isAlive": true
+            }
+          ]
+        },
+        {
+          "step": 10,
+          "botId": "bot-omega",
+          "action": {
+            "type": "MOVE",
+            "direction": "UP"
+          },
+          "result": {
+            "success": true,
+            "action": "MOVE",
+            "position": {
+              "x": 8,
+              "y": 1
+            },
+            "apRemaining": 3
+          },
+          "events": [
+            {
+              "type": "BOT_MOVED",
+              "botId": "bot-omega",
+              "from": {
+                "x": 8,
+                "y": 2
+              },
+              "to": {
+                "x": 8,
+                "y": 1
+              },
+              "direction": "UP"
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 125,
+              "ap": 3,
+              "position": {
+                "x": 4,
+                "y": 2
+              },
+              "direction": "UP",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 70,
+              "ap": 3,
+              "position": {
+                "x": 8,
+                "y": 1
+              },
+              "direction": "UP",
+              "isAlive": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "roundNumber": 3,
+      "turns": [
+        {
+          "step": 11,
+          "botId": "bot-alpha",
+          "action": {
+            "type": "MOVE",
+            "direction": "UP"
+          },
+          "result": {
+            "success": true,
+            "action": "MOVE",
+            "position": {
+              "x": 4,
+              "y": 1
+            },
+            "apRemaining": 2
+          },
+          "events": [
+            {
+              "type": "BOT_MOVED",
+              "botId": "bot-alpha",
+              "from": {
+                "x": 4,
+                "y": 2
+              },
+              "to": {
+                "x": 4,
+                "y": 1
+              },
+              "direction": "UP"
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 125,
+              "ap": 2,
+              "position": {
+                "x": 4,
+                "y": 1
+              },
+              "direction": "UP",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 70,
+              "ap": 3,
+              "position": {
+                "x": 8,
+                "y": 1
+              },
+              "direction": "UP",
+              "isAlive": true
+            }
+          ]
+        },
+        {
+          "step": 12,
+          "botId": "bot-alpha",
+          "action": {
+            "type": "MOVE",
+            "direction": "RIGHT"
+          },
+          "result": {
+            "success": true,
+            "action": "MOVE",
+            "position": {
+              "x": 5,
+              "y": 1
+            },
+            "apRemaining": 1
+          },
+          "events": [
+            {
+              "type": "BOT_MOVED",
+              "botId": "bot-alpha",
+              "from": {
+                "x": 4,
+                "y": 1
+              },
+              "to": {
+                "x": 5,
+                "y": 1
+              },
+              "direction": "RIGHT"
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 125,
+              "ap": 1,
+              "position": {
+                "x": 5,
+                "y": 1
+              },
+              "direction": "RIGHT",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 70,
+              "ap": 3,
+              "position": {
+                "x": 8,
+                "y": 1
+              },
+              "direction": "UP",
+              "isAlive": true
+            }
+          ]
+        },
+        {
+          "step": 13,
+          "botId": "bot-alpha",
+          "action": {
+            "type": "MOVE",
+            "direction": "RIGHT"
+          },
+          "result": {
+            "success": true,
+            "action": "MOVE",
+            "position": {
+              "x": 6,
+              "y": 1
+            },
+            "apRemaining": 0
+          },
+          "events": [
+            {
+              "type": "BOT_MOVED",
+              "botId": "bot-alpha",
+              "from": {
+                "x": 5,
+                "y": 1
+              },
+              "to": {
+                "x": 6,
+                "y": 1
+              },
+              "direction": "RIGHT"
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 125,
+              "ap": 0,
+              "position": {
+                "x": 6,
+                "y": 1
+              },
+              "direction": "RIGHT",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 70,
+              "ap": 3,
+              "position": {
+                "x": 8,
+                "y": 1
+              },
+              "direction": "UP",
+              "isAlive": true
+            }
+          ]
+        },
+        {
+          "step": 14,
+          "botId": "bot-omega",
+          "action": {
+            "type": "ATTACK",
+            "targetId": "bot-alpha"
+          },
+          "result": {
+            "success": true,
+            "action": "ATTACK",
+            "targetId": "bot-alpha",
+            "damage": 35,
+            "targetHp": 90,
+            "apRemaining": 1,
+            "elimination": false
+          },
+          "events": [
+            {
+              "type": "ATTACK_RESOLVED",
+              "attackerId": "bot-omega",
+              "targetId": "bot-alpha",
+              "damage": 35,
+              "remainingHp": 90
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 90,
+              "ap": 0,
+              "position": {
+                "x": 6,
+                "y": 1
+              },
+              "direction": "RIGHT",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 70,
+              "ap": 1,
+              "position": {
+                "x": 8,
+                "y": 1
+              },
+              "direction": "UP",
+              "isAlive": true
+            }
+          ]
+        },
+        {
+          "step": 15,
+          "botId": "bot-omega",
+          "action": {
+            "type": "MOVE",
+            "direction": "UP"
+          },
+          "result": {
+            "success": true,
+            "action": "MOVE",
+            "position": {
+              "x": 8,
+              "y": 0
+            },
+            "apRemaining": 3
+          },
+          "events": [
+            {
+              "type": "BOT_MOVED",
+              "botId": "bot-omega",
+              "from": {
+                "x": 8,
+                "y": 1
+              },
+              "to": {
+                "x": 8,
+                "y": 0
+              },
+              "direction": "UP"
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 90,
+              "ap": 3,
+              "position": {
+                "x": 6,
+                "y": 1
+              },
+              "direction": "RIGHT",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 70,
+              "ap": 3,
+              "position": {
+                "x": 8,
+                "y": 0
+              },
+              "direction": "UP",
+              "isAlive": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "roundNumber": 4,
+      "turns": [
+        {
+          "step": 16,
+          "botId": "bot-alpha",
+          "action": {
+            "type": "MOVE",
+            "direction": "UP"
+          },
+          "result": {
+            "success": true,
+            "action": "MOVE",
+            "position": {
+              "x": 6,
+              "y": 0
+            },
+            "apRemaining": 2
+          },
+          "events": [
+            {
+              "type": "BOT_MOVED",
+              "botId": "bot-alpha",
+              "from": {
+                "x": 6,
+                "y": 1
+              },
+              "to": {
+                "x": 6,
+                "y": 0
+              },
+              "direction": "UP"
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 90,
+              "ap": 2,
+              "position": {
+                "x": 6,
+                "y": 0
+              },
+              "direction": "UP",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 70,
+              "ap": 3,
+              "position": {
+                "x": 8,
+                "y": 0
+              },
+              "direction": "UP",
+              "isAlive": true
+            }
+          ]
+        },
+        {
+          "step": 17,
+          "botId": "bot-alpha",
+          "action": {
+            "type": "MOVE",
+            "direction": "RIGHT"
+          },
+          "result": {
+            "success": true,
+            "action": "MOVE",
+            "position": {
+              "x": 7,
+              "y": 0
+            },
+            "apRemaining": 1
+          },
+          "events": [
+            {
+              "type": "BOT_MOVED",
+              "botId": "bot-alpha",
+              "from": {
+                "x": 6,
+                "y": 0
+              },
+              "to": {
+                "x": 7,
+                "y": 0
+              },
+              "direction": "RIGHT"
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 90,
+              "ap": 1,
+              "position": {
+                "x": 7,
+                "y": 0
+              },
+              "direction": "RIGHT",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 70,
+              "ap": 3,
+              "position": {
+                "x": 8,
+                "y": 0
+              },
+              "direction": "UP",
+              "isAlive": true
+            }
+          ]
+        },
+        {
+          "step": 18,
+          "botId": "bot-alpha",
+          "action": {
+            "type": "PASS"
+          },
+          "result": {
+            "success": true,
+            "action": "PASS"
+          },
+          "events": [
+            {
+              "type": "TURN_PASSED",
+              "botId": "bot-alpha"
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 90,
+              "ap": 0,
+              "position": {
+                "x": 7,
+                "y": 0
+              },
+              "direction": "RIGHT",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 70,
+              "ap": 3,
+              "position": {
+                "x": 8,
+                "y": 0
+              },
+              "direction": "UP",
+              "isAlive": true
+            }
+          ]
+        },
+        {
+          "step": 19,
+          "botId": "bot-omega",
+          "action": {
+            "type": "ATTACK",
+            "targetId": "bot-alpha"
+          },
+          "result": {
+            "success": true,
+            "action": "ATTACK",
+            "targetId": "bot-alpha",
+            "damage": 35,
+            "targetHp": 55,
+            "apRemaining": 1,
+            "elimination": false
+          },
+          "events": [
+            {
+              "type": "ATTACK_RESOLVED",
+              "attackerId": "bot-omega",
+              "targetId": "bot-alpha",
+              "damage": 35,
+              "remainingHp": 55
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 55,
+              "ap": 0,
+              "position": {
+                "x": 7,
+                "y": 0
+              },
+              "direction": "RIGHT",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 70,
+              "ap": 1,
+              "position": {
+                "x": 8,
+                "y": 0
+              },
+              "direction": "UP",
+              "isAlive": true
+            }
+          ]
+        },
+        {
+          "step": 20,
+          "botId": "bot-omega",
+          "action": {
+            "type": "MOVE",
+            "direction": "DOWN"
+          },
+          "result": {
+            "success": true,
+            "action": "MOVE",
+            "position": {
+              "x": 8,
+              "y": 1
+            },
+            "apRemaining": 3
+          },
+          "events": [
+            {
+              "type": "BOT_MOVED",
+              "botId": "bot-omega",
+              "from": {
+                "x": 8,
+                "y": 0
+              },
+              "to": {
+                "x": 8,
+                "y": 1
+              },
+              "direction": "DOWN"
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 55,
+              "ap": 3,
+              "position": {
+                "x": 7,
+                "y": 0
+              },
+              "direction": "RIGHT",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 70,
+              "ap": 3,
+              "position": {
+                "x": 8,
+                "y": 1
+              },
+              "direction": "DOWN",
+              "isAlive": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "roundNumber": 5,
+      "turns": [
+        {
+          "step": 21,
+          "botId": "bot-alpha",
+          "action": {
+            "type": "MOVE",
+            "direction": "DOWN"
+          },
+          "result": {
+            "success": true,
+            "action": "MOVE",
+            "position": {
+              "x": 7,
+              "y": 1
+            },
+            "apRemaining": 2
+          },
+          "events": [
+            {
+              "type": "BOT_MOVED",
+              "botId": "bot-alpha",
+              "from": {
+                "x": 7,
+                "y": 0
+              },
+              "to": {
+                "x": 7,
+                "y": 1
+              },
+              "direction": "DOWN"
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 55,
+              "ap": 2,
+              "position": {
+                "x": 7,
+                "y": 1
+              },
+              "direction": "DOWN",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 70,
+              "ap": 3,
+              "position": {
+                "x": 8,
+                "y": 1
+              },
+              "direction": "DOWN",
+              "isAlive": true
+            }
+          ]
+        },
+        {
+          "step": 22,
+          "botId": "bot-alpha",
+          "action": {
+            "type": "ATTACK",
+            "targetId": "bot-omega"
+          },
+          "result": {
+            "success": true,
+            "action": "ATTACK",
+            "targetId": "bot-omega",
+            "damage": 15,
+            "targetHp": 55,
+            "apRemaining": 0,
+            "elimination": false
+          },
+          "events": [
+            {
+              "type": "ATTACK_RESOLVED",
+              "attackerId": "bot-alpha",
+              "targetId": "bot-omega",
+              "damage": 15,
+              "remainingHp": 55
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 55,
+              "ap": 0,
+              "position": {
+                "x": 7,
+                "y": 1
+              },
+              "direction": "DOWN",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 55,
+              "ap": 3,
+              "position": {
+                "x": 8,
+                "y": 1
+              },
+              "direction": "DOWN",
+              "isAlive": true
+            }
+          ]
+        },
+        {
+          "step": 23,
+          "botId": "bot-omega",
+          "action": {
+            "type": "ATTACK",
+            "targetId": "bot-alpha"
+          },
+          "result": {
+            "success": true,
+            "action": "ATTACK",
+            "targetId": "bot-alpha",
+            "damage": 35,
+            "targetHp": 20,
+            "apRemaining": 1,
+            "elimination": false
+          },
+          "events": [
+            {
+              "type": "ATTACK_RESOLVED",
+              "attackerId": "bot-omega",
+              "targetId": "bot-alpha",
+              "damage": 35,
+              "remainingHp": 20
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 20,
+              "ap": 0,
+              "position": {
+                "x": 7,
+                "y": 1
+              },
+              "direction": "DOWN",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 55,
+              "ap": 1,
+              "position": {
+                "x": 8,
+                "y": 1
+              },
+              "direction": "DOWN",
+              "isAlive": true
+            }
+          ]
+        },
+        {
+          "step": 24,
+          "botId": "bot-omega",
+          "action": {
+            "type": "MOVE",
+            "direction": "UP"
+          },
+          "result": {
+            "success": true,
+            "action": "MOVE",
+            "position": {
+              "x": 8,
+              "y": 0
+            },
+            "apRemaining": 3
+          },
+          "events": [
+            {
+              "type": "BOT_MOVED",
+              "botId": "bot-omega",
+              "from": {
+                "x": 8,
+                "y": 1
+              },
+              "to": {
+                "x": 8,
+                "y": 0
+              },
+              "direction": "UP"
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 20,
+              "ap": 3,
+              "position": {
+                "x": 7,
+                "y": 1
+              },
+              "direction": "DOWN",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 55,
+              "ap": 3,
+              "position": {
+                "x": 8,
+                "y": 0
+              },
+              "direction": "UP",
+              "isAlive": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "roundNumber": 6,
+      "turns": [
+        {
+          "step": 25,
+          "botId": "bot-alpha",
+          "action": {
+            "type": "MOVE",
+            "direction": "UP"
+          },
+          "result": {
+            "success": true,
+            "action": "MOVE",
+            "position": {
+              "x": 7,
+              "y": 0
+            },
+            "apRemaining": 2
+          },
+          "events": [
+            {
+              "type": "BOT_MOVED",
+              "botId": "bot-alpha",
+              "from": {
+                "x": 7,
+                "y": 1
+              },
+              "to": {
+                "x": 7,
+                "y": 0
+              },
+              "direction": "UP"
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 20,
+              "ap": 2,
+              "position": {
+                "x": 7,
+                "y": 0
+              },
+              "direction": "UP",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 55,
+              "ap": 3,
+              "position": {
+                "x": 8,
+                "y": 0
+              },
+              "direction": "UP",
+              "isAlive": true
+            }
+          ]
+        },
+        {
+          "step": 26,
+          "botId": "bot-alpha",
+          "action": {
+            "type": "ATTACK",
+            "targetId": "bot-omega"
+          },
+          "result": {
+            "success": true,
+            "action": "ATTACK",
+            "targetId": "bot-omega",
+            "damage": 15,
+            "targetHp": 40,
+            "apRemaining": 0,
+            "elimination": false
+          },
+          "events": [
+            {
+              "type": "ATTACK_RESOLVED",
+              "attackerId": "bot-alpha",
+              "targetId": "bot-omega",
+              "damage": 15,
+              "remainingHp": 40
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 20,
+              "ap": 0,
+              "position": {
+                "x": 7,
+                "y": 0
+              },
+              "direction": "UP",
+              "isAlive": true
+            },
+            {
+              "id": "bot-omega",
+              "hp": 40,
+              "ap": 3,
+              "position": {
+                "x": 8,
+                "y": 0
+              },
+              "direction": "UP",
+              "isAlive": true
+            }
+          ]
+        },
+        {
+          "step": 27,
+          "botId": "bot-omega",
+          "action": {
+            "type": "ATTACK",
+            "targetId": "bot-alpha"
+          },
+          "result": {
+            "success": true,
+            "action": "ATTACK",
+            "targetId": "bot-alpha",
+            "damage": 35,
+            "targetHp": 0,
+            "apRemaining": 1,
+            "elimination": true
+          },
+          "events": [
+            {
+              "type": "ATTACK_RESOLVED",
+              "attackerId": "bot-omega",
+              "targetId": "bot-alpha",
+              "damage": 35,
+              "remainingHp": 0
+            },
+            {
+              "type": "BOT_ELIMINATED",
+              "botId": "bot-alpha",
+              "eliminatedBy": "bot-omega"
+            }
+          ],
+          "snapshot": [
+            {
+              "id": "bot-alpha",
+              "hp": 0,
+              "ap": 0,
+              "position": {
+                "x": 7,
+                "y": 0
+              },
+              "direction": "UP",
+              "isAlive": false
+            },
+            {
+              "id": "bot-omega",
+              "hp": 40,
+              "ap": 1,
+              "position": {
+                "x": 8,
+                "y": 0
+              },
+              "direction": "UP",
+              "isAlive": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "result": {
+    "winnerId": "bot-omega",
+    "reason": "ELIMINATION",
+    "totalRounds": 6,
+    "finalBots": [
+      {
+        "id": "bot-alpha",
+        "hp": 0,
+        "isAlive": false,
+        "position": {
+          "x": 7,
+          "y": 0
+        }
+      },
+      {
+        "id": "bot-omega",
+        "hp": 40,
+        "isAlive": true,
+        "position": {
+          "x": 8,
+          "y": 0
+        }
+      }
+    ]
+  }
+}

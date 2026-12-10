@@ -6,7 +6,10 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { pool } from './db/pool.js';
 import authRouter from './routes/auth.js';
-import arenaRouter from './routes/arena.js';
+import arenaRouter, { classesRouter } from './routes/arena.js';
+import scriptsRouter from './routes/scripts.js';
+import simulationRouter from './routes/simulation.js';
+import { createCorsOptions } from './middleware/corsConfig.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -16,7 +19,7 @@ dotenv.config({ path: path.resolve(__dirname, '../.env') });
 const app = express();
 const PORT = process.env.BACKEND_PORT || 3000;
 
-app.use(cors());
+app.use(cors(createCorsOptions()));
 app.use(express.json());
 
 // OpenAPI documentation endpoint
@@ -73,6 +76,11 @@ app.get('/health', async (req, res) => {
 
 // Application routes
 app.use('/auth', authRouter);
+app.use('/classes', classesRouter);
+app.use('/scripts', scriptsRouter);
+app.use('/api/scripts', scriptsRouter);
+app.use('/simulate', simulationRouter);
+app.use('/api/simulate', simulationRouter);
 app.use('/api', arenaRouter);
 
 let server = null;
@@ -83,4 +91,3 @@ if (process.env.NODE_ENV !== 'test') {
 }
 
 export { app, server };
-
