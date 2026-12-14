@@ -25,6 +25,12 @@ tasks:
       - docker compose up -d postgres
       - echo "Base réinitialisée."
 
+  db:migrate:
+    desc: "Applique les migrations SQL idempotentes sur PostgreSQL sans perte de données"
+    cmds:
+      - echo "Application des migrations PostgreSQL..."
+      - node backend/db/migrate.js
+
   install:front:
     desc: "Installe les dépendances frontend"
     cmds:
