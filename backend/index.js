@@ -27,6 +27,7 @@ import {
 } from './services/matchTimer.js';
 import { createMatchSubmissionHandler } from './services/matchSubmissionHandler.js';
 import { createMatchOrchestrator } from './services/matchOrchestrator.js';
+import { createEloPersistenceService } from './services/eloPersistenceService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -146,6 +147,7 @@ let matchSocketHandler = null;
 let matchTimerManager = null;
 let matchSubmissionHandler = null;
 let matchOrchestrator = null;
+let eloPersistenceService = null;
 
 if (process.env.NODE_ENV !== 'test') {
   server = http.createServer(app);
@@ -195,12 +197,20 @@ if (process.env.NODE_ENV !== 'test') {
       matchOrchestrator?.handleForfeit(evt);
     },
   });
+  eloPersistenceService = createEloPersistenceService({ dbPool: pool });
   matchOrchestrator = createMatchOrchestrator({
     io,
     matchSocketHandler,
     matchTimerManager,
     matchSubmissionHandler,
     matchRepository,
+    onMatchFinalize({ matchId, winnerId, scores }) {
+      return eloPersistenceService.persistMatchResult({
+        matchId,
+        winnerId,
+        scores,
+      });
+    },
   });
   queueController = createMatchmakingQueueController({
     io,
@@ -246,4 +256,5 @@ export {
   matchTimerManager,
   matchSubmissionHandler,
   matchOrchestrator,
+  eloPersistenceService,
 };
