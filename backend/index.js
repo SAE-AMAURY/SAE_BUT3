@@ -26,6 +26,7 @@ import {
   createMatchTimerManager,
 } from './services/matchTimer.js';
 import { createMatchSubmissionHandler } from './services/matchSubmissionHandler.js';
+import { createMatchOrchestrator } from './services/matchOrchestrator.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -144,6 +145,7 @@ let matchmakingService = null;
 let matchSocketHandler = null;
 let matchTimerManager = null;
 let matchSubmissionHandler = null;
+let matchOrchestrator = null;
 
 if (process.env.NODE_ENV !== 'test') {
   server = http.createServer(app);
@@ -169,14 +171,7 @@ if (process.env.NODE_ENV !== 'test') {
     io,
     registry: socketRegistry,
     onBothPlayersReady(session) {
-      matchTimerManager?.startPhase({
-        matchId: session.matchId,
-        roundNumber: session.currentRound,
-        phase: TIMER_PHASES.CODING,
-        onExpire(info) {
-          matchSubmissionHandler?.handleCodingTimerExpired(info);
-        },
-      });
+      matchOrchestrator?.startMatch(session.matchId);
     },
     onPlayerReconnected(session, playerId) {
       matchSubmissionHandler?.handlePlayerReconnected(
@@ -193,6 +188,19 @@ if (process.env.NODE_ENV !== 'test') {
     matchSocketHandler,
     matchTimerManager,
     registry: socketRegistry,
+    onBothPlayersLocked(evt) {
+      matchOrchestrator?.handleRoundLocked(evt);
+    },
+    onPlayerForfeit(evt) {
+      matchOrchestrator?.handleForfeit(evt);
+    },
+  });
+  matchOrchestrator = createMatchOrchestrator({
+    io,
+    matchSocketHandler,
+    matchTimerManager,
+    matchSubmissionHandler,
+    matchRepository,
   });
   queueController = createMatchmakingQueueController({
     io,
@@ -237,4 +245,5 @@ export {
   matchSocketHandler,
   matchTimerManager,
   matchSubmissionHandler,
+  matchOrchestrator,
 };
