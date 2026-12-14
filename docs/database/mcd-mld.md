@@ -73,6 +73,7 @@ erDiagram
     GAME_CLASS |o--o{ MATCH : "P1 plays with"
     GAME_CLASS |o--o{ MATCH : "P2 plays with"
     USER }o--o{ GAME_CLASS : "Unlocks (unlock_date)"
+    USER }o--o{ MISSION_PROGRESSION : "Tracks (current_wins, completed, completed_at)"
     USER ||--o{ SCRIPT : "Authors"
     MATCH ||--|{ SCRIPT : "Consists of"
     GAME_CLASS ||--o{ SCRIPT : "Is selected for"
@@ -109,8 +110,8 @@ Le schéma relationnel traduit les entités et relations ci-dessus dans PostgreS
 
 3. **MISSION_PROGRESSION** (
    <u>mission_id</u> SERIAL,
-   **description** TEXT NOT NULL,
-   **required_wins** INT NOT NULL,
+   **description** TEXT NOT NULL UNIQUE,
+   **required_wins** INT NOT NULL CHECK (required_wins > 0),
    #conditional_class_id INT NULL REFERENCES CLASS(class_id) ON DELETE SET NULL
 )
 
@@ -119,6 +120,15 @@ Le schéma relationnel traduit les entités et relations ci-dessus dans PostgreS
    <u>#unlocked_class_id</u> INT REFERENCES CLASS(class_id) ON DELETE CASCADE,
    **unlock_date** TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
    PRIMARY KEY (player_id, unlocked_class_id)
+)
+
+5. **PLAYER_MISSION_PROGRESS** (
+   <u>#player_id</u> INT NOT NULL REFERENCES USER(player_id) ON DELETE CASCADE,
+   <u>#mission_id</u> INT NOT NULL REFERENCES MISSION_PROGRESSION(mission_id) ON DELETE CASCADE,
+   **current_wins** INT NOT NULL DEFAULT 0 CHECK (current_wins >= 0),
+   **completed** BOOLEAN NOT NULL DEFAULT FALSE,
+   **completed_at** TIMESTAMP NULL,
+   PRIMARY KEY (player_id, mission_id)
 )
 
 5. **MATCH** (
