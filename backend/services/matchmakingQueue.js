@@ -88,6 +88,7 @@ export function createMatchmakingQueue({ now = () => Date.now() } = {}) {
       classId,
       className = null,
       socketId = null,
+      joinedAtMs = null,
     }) {
       const safePlayerId = normalizePlayerId(playerId);
       const safeClassId = parsePositiveInt(classId);
@@ -105,7 +106,12 @@ export function createMatchmakingQueue({ now = () => Date.now() } = {}) {
         );
       }
 
-      const joinedAtMs = Number(now());
+      const resolvedJoinedAtMs =
+        joinedAtMs !== null &&
+        joinedAtMs !== undefined &&
+        Number.isFinite(Number(joinedAtMs))
+          ? Number(joinedAtMs)
+          : Number(now());
       const parsedElo = Number(eloRank);
       const entry = {
         playerId: safePlayerId,
@@ -114,8 +120,8 @@ export function createMatchmakingQueue({ now = () => Date.now() } = {}) {
         classId: safeClassId,
         className: typeof className === 'string' ? className : null,
         socketId: typeof socketId === 'string' && socketId ? socketId : null,
-        joinedAt: new Date(joinedAtMs).toISOString(),
-        joinedAtMs,
+        joinedAt: new Date(resolvedJoinedAtMs).toISOString(),
+        joinedAtMs: resolvedJoinedAtMs,
       };
 
       entries.set(safePlayerId, entry);

@@ -18,6 +18,8 @@ import {
   createMatchmakingQueue,
   createMatchmakingQueueController,
 } from './services/matchmakingQueue.js';
+import { createMatchRepository } from './services/matchRepository.js';
+import { createMatchmakingService } from './services/matchmakingService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -132,11 +134,13 @@ let server = null;
 let io = null;
 let socketRegistry = null;
 let matchmakingQueue = null;
+let matchmakingService = null;
 
 if (process.env.NODE_ENV !== 'test') {
   server = http.createServer(app);
   socketRegistry = createSocketRegistry();
   matchmakingQueue = createMatchmakingQueue();
+  const matchRepository = createMatchRepository();
   let queueController = null;
 
   const socketSetup = createSocketServer(server, {
@@ -153,6 +157,20 @@ if (process.env.NODE_ENV !== 'test') {
     io,
     registry: socketRegistry,
     queue: matchmakingQueue,
+    onQueueJoined() {
+      matchmakingService?.tryPair();
+    },
+  });
+  matchmakingService = createMatchmakingService({
+    queue: matchmakingQueue,
+    matchRepository,
+    queueController,
+    registry: socketRegistry,
+  });
+  matchmakingService.start();
+
+  server.on('close', () => {
+    matchmakingService?.stop();
   });
 
   server.listen(PORT, () => {
@@ -160,4 +178,11 @@ if (process.env.NODE_ENV !== 'test') {
   });
 }
 
-export { app, server, io, socketRegistry, matchmakingQueue };
+export {
+  app,
+  server,
+  io,
+  socketRegistry,
+  matchmakingQueue,
+  matchmakingService,
+};
