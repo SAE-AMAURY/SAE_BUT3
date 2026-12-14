@@ -13,6 +13,11 @@ import simulationRouter from './routes/simulation.js';
 import { createCorsOptions } from './middleware/corsConfig.js';
 import { createDefaultRateLimiters } from './middleware/rateLimit.js';
 import { createSocketServer } from './services/socketServer.js';
+import { createSocketRegistry } from './services/socketRegistry.js';
+import {
+  createMatchmakingQueue,
+  createMatchmakingQueueController,
+} from './services/matchmakingQueue.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -126,16 +131,33 @@ app.use((err, req, res, next) => {
 let server = null;
 let io = null;
 let socketRegistry = null;
+let matchmakingQueue = null;
 
 if (process.env.NODE_ENV !== 'test') {
   server = http.createServer(app);
-  const socketSetup = createSocketServer(server);
+  socketRegistry = createSocketRegistry();
+  matchmakingQueue = createMatchmakingQueue();
+  let queueController = null;
+
+  const socketSetup = createSocketServer(server, {
+    registry: socketRegistry,
+    onConnection(socket, user) {
+      queueController?.attachSocket(socket, user);
+    },
+    onDisconnect(socket, user) {
+      queueController?.handleDisconnect(socket, user);
+    },
+  });
   io = socketSetup.io;
-  socketRegistry = socketSetup.registry;
+  queueController = createMatchmakingQueueController({
+    io,
+    registry: socketRegistry,
+    queue: matchmakingQueue,
+  });
 
   server.listen(PORT, () => {
     console.log(`Backend opérationnel sur http://localhost:${PORT}`);
   });
 }
 
-export { app, server, io, socketRegistry };
+export { app, server, io, socketRegistry, matchmakingQueue };

@@ -7,6 +7,14 @@ import { createSocketRegistry } from './socketRegistry.js';
 export const SOCKET_ERROR_CODES = Object.freeze({
   AUTH_MISSING: 'AUTH_MISSING',
   AUTH_INVALID: 'AUTH_INVALID',
+  ALREADY_IN_QUEUE: 'ALREADY_IN_QUEUE',
+  ALREADY_IN_MATCH: 'ALREADY_IN_MATCH',
+  INVALID_CLASS: 'INVALID_CLASS',
+  CLASS_LOCKED: 'CLASS_LOCKED',
+  MATCH_NOT_FOUND: 'MATCH_NOT_FOUND',
+  NOT_IN_MATCH: 'NOT_IN_MATCH',
+  ROUND_LOCKED: 'ROUND_LOCKED',
+  INVALID_CODE: 'INVALID_CODE',
 });
 
 export function getPlayerRoom(playerId) {
