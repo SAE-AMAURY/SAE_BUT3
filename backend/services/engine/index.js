@@ -2,6 +2,16 @@ import { Grid } from './Grid.js';
 import { CombatLoop, DEFAULT_CLASSES, ACTION_COSTS } from './CombatLoop.js';
 import { MatchLogger } from './MatchLogger.js';
 import { getLineOfSightTrace, hasLineOfSight } from './lineOfSight.js';
+import {
+  DEFAULT_MAP_DIMENSIONS,
+  MAP_PRESETS,
+  getDefaultSpawns,
+  getSymmetricPoint,
+  hasValidPath,
+  isSymmetricMap,
+  validateTacticalMap,
+  generateSymmetricMap,
+} from './mapGenerator.js';
 
 export {
   Grid,
@@ -11,6 +21,14 @@ export {
   ACTION_COSTS,
   getLineOfSightTrace,
   hasLineOfSight,
+  DEFAULT_MAP_DIMENSIONS,
+  MAP_PRESETS,
+  getDefaultSpawns,
+  getSymmetricPoint,
+  hasValidPath,
+  isSymmetricMap,
+  validateTacticalMap,
+  generateSymmetricMap,
 };
 
 /**
