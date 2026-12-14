@@ -12,6 +12,12 @@ import {
   validateTacticalMap,
   generateSymmetricMap,
 } from './mapGenerator.js';
+import {
+  DEFAULT_SUDDEN_DEATH_CONFIG,
+  normalizeSuddenDeathConfig,
+  computeSafeZone,
+  isWithinSafeZone,
+} from './suddenDeath.js';
 
 export {
   Grid,
@@ -29,6 +35,10 @@ export {
   isSymmetricMap,
   validateTacticalMap,
   generateSymmetricMap,
+  DEFAULT_SUDDEN_DEATH_CONFIG,
+  normalizeSuddenDeathConfig,
+  computeSafeZone,
+  isWithinSafeZone,
 };
 
 /**
@@ -51,11 +61,19 @@ export function simulateMatch({
   gridOptions = { width: 10, height: 6 },
   matchId = null,
   maxRounds = 50,
+  suddenDeath = undefined,
   decisionFn1 = null,
   decisionFn2 = null,
 } = {}) {
+  const suddenDeathConfig = normalizeSuddenDeathConfig(suddenDeath);
   const grid = new Grid(gridOptions);
-  const combat = new CombatLoop({ grid, bot1, bot2, maxRounds });
+  const combat = new CombatLoop({
+    grid,
+    bot1,
+    bot2,
+    maxRounds,
+    suddenDeath: suddenDeathConfig,
+  });
   combat.initCombat();
 
   const logger = new MatchLogger({ matchId });
@@ -64,6 +82,7 @@ export function simulateMatch({
     grid,
     bots: [bot1, bot2],
     maxRounds,
+    suddenDeath: suddenDeathConfig,
   });
 
   const getBotStates = () => [
@@ -85,9 +104,20 @@ export function simulateMatch({
     },
   ];
 
+  let lastLoggedEnvRound = 0;
+
   while (!combat.isGameOver() && combat.roundNumber <= maxRounds) {
     const roundNumber = combat.roundNumber;
     logger.startRound(roundNumber);
+
+    if (roundNumber !== lastLoggedEnvRound) {
+      lastLoggedEnvRound = roundNumber;
+      const envResult = combat.applyRoundEnvironment();
+      logger.logRoundEnvironment(roundNumber, envResult);
+      if (combat.isGameOver()) {
+        break;
+      }
+    }
 
     const activeBot = combat.getActiveBot();
     const isBot1 = activeBot.id === bot1.id;
@@ -101,6 +131,10 @@ export function simulateMatch({
           opponent: { ...combat.getOpponent(activeBot.id) },
           grid: grid.getSnapshot(),
           roundNumber,
+          safeZone: { ...combat.safeZone },
+          suddenDeathActive:
+            suddenDeathConfig.enabled &&
+            roundNumber >= suddenDeathConfig.startRound,
         }) || { type: 'PASS' };
       } catch {
         action = { type: 'PASS' };

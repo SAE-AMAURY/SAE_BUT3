@@ -213,6 +213,71 @@ def on_tick(game):
         self.assertEqual(parsed['finishReason'], 'MAX_ROUNDS_REACHED')
         self.assertIn('rounds', parsed['log'])
 
+    def test_sudden_death_clears_obstacles_shrinks_zone_and_deals_damage(self):
+        from judge import run_match
+
+        code1 = """
+def on_tick(game):
+    if game.self.x < 2:
+        game.move('RIGHT')
+    else:
+        game.wait()
+"""
+        code2 = """
+def on_tick(game):
+    game.wait()
+"""
+        payload = self._base_payload(
+            code1,
+            code2,
+            grid_options={'width': 10, 'height': 6, 'obstacles': [{'x': 4, 'y': 3}]},
+            max_rounds=10,
+        )
+        payload['bot1']['maxHp'] = 60
+        payload['bot1']['hp'] = 60
+        payload['bot2']['maxHp'] = 30
+        payload['bot2']['hp'] = 30
+        payload['suddenDeath'] = {
+            'startRound': 3,
+            'shrinkInterval': 1,
+            'damagePerRound': 15,
+            'clearObstaclesOnStart': True,
+        }
+
+        result = run_match(payload)
+        self.assertEqual(result['finishReason'], 'ELIMINATION')
+        self.assertEqual(result['winner']['id'], 'bot1')
+        rounds = {r['roundNumber']: r for r in result['log']['rounds']}
+        self.assertFalse(rounds[3]['obstaclesActive'])
+        self.assertTrue(
+            any(e['type'] == 'OBSTACLES_CLEARED' for e in rounds[3]['environmentEvents'])
+        )
+        self.assertTrue(
+            any(
+                e['type'] == 'BOT_ELIMINATED' and e.get('reason') == 'SUDDEN_DEATH'
+                for e in rounds[5]['environmentEvents']
+            )
+        )
+
+    def test_sudden_death_double_ko_when_both_bots_outside_zone(self):
+        from judge import run_match
+
+        code = "def on_tick(game):\n    game.wait()\n"
+        payload = self._base_payload(code, code, max_rounds=10)
+        payload['bot1']['maxHp'] = 15
+        payload['bot1']['hp'] = 15
+        payload['bot2']['maxHp'] = 15
+        payload['bot2']['hp'] = 15
+        payload['suddenDeath'] = {
+            'startRound': 1,
+            'shrinkInterval': 1,
+            'damagePerRound': 15,
+        }
+
+        result = run_match(payload)
+        self.assertEqual(result['finishReason'], 'DOUBLE_KO')
+        self.assertIsNone(result['winner'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -1,3 +1,9 @@
+import {
+  computeSafeZone,
+  isWithinSafeZone,
+  normalizeSuddenDeathConfig,
+} from './suddenDeath.js';
+
 /**
  * Boucle de combat tour par tour du jeu CodeArena.
  * Issue #30 : Points d'action, calcul des dégâts et points de vie.
@@ -15,17 +21,33 @@ export const ACTION_COSTS = {
 };
 
 export class CombatLoop {
-  constructor({ grid, bot1, bot2, maxRounds = 50, maxAp = 3 } = {}) {
+  constructor({
+    grid,
+    bot1,
+    bot2,
+    maxRounds = 50,
+    maxAp = 3,
+    suddenDeath = undefined,
+  } = {}) {
     this.grid = grid;
     this.bot1 = bot1;
     this.bot2 = bot2;
     this.maxRounds = maxRounds;
     this.maxAp = maxAp;
+    this.suddenDeath = normalizeSuddenDeathConfig(suddenDeath);
     this.roundNumber = 1;
     this.status = 'READY'; // 'READY' | 'IN_PROGRESS' | 'FINISHED'
     this.activeBot = null;
     this.winner = null;
     this.finishReason = null;
+    this.obstaclesActive = true;
+    this.safeZone = {
+      minX: 0,
+      maxX: Math.max(0, (grid?.width ?? 10) - 1),
+      minY: 0,
+      maxY: Math.max(0, (grid?.height ?? 10) - 1),
+    };
+    this._lastEnvironmentRound = 0;
   }
 
   initCombat() {
@@ -39,7 +61,118 @@ export class CombatLoop {
     this.activeBot = this.bot1;
     this.winner = null;
     this.finishReason = null;
+    this.obstaclesActive = true;
+    this.safeZone = {
+      minX: 0,
+      maxX: Math.max(0, this.grid.width - 1),
+      minY: 0,
+      maxY: Math.max(0, this.grid.height - 1),
+    };
+    this._lastEnvironmentRound = 0;
     return true;
+  }
+
+  applyRoundEnvironment() {
+    if (
+      this.status !== 'IN_PROGRESS' ||
+      this._lastEnvironmentRound === this.roundNumber
+    ) {
+      return {
+        roundNumber: this.roundNumber,
+        suddenDeathActive:
+          this.suddenDeath.enabled &&
+          this.roundNumber >= this.suddenDeath.startRound,
+        obstaclesActive: this.obstaclesActive,
+        safeZone: { ...this.safeZone },
+        events: [],
+      };
+    }
+
+    this._lastEnvironmentRound = this.roundNumber;
+
+    if (
+      !this.suddenDeath.enabled ||
+      this.roundNumber < this.suddenDeath.startRound
+    ) {
+      return {
+        roundNumber: this.roundNumber,
+        suddenDeathActive: false,
+        obstaclesActive: this.obstaclesActive,
+        safeZone: { ...this.safeZone },
+        events: [],
+      };
+    }
+
+    const events = [];
+
+    if (this.roundNumber === this.suddenDeath.startRound) {
+      events.push({
+        type: 'SUDDEN_DEATH_ACTIVATED',
+        round: this.roundNumber,
+      });
+
+      if (this.suddenDeath.clearObstaclesOnStart) {
+        const removedCount = this.grid.clearObstacles();
+        this.obstaclesActive = false;
+        events.push({
+          type: 'OBSTACLES_CLEARED',
+          removedCount,
+        });
+      }
+    }
+
+    const nextZone = computeSafeZone(
+      this.grid.width,
+      this.grid.height,
+      this.roundNumber,
+      this.suddenDeath
+    );
+
+    if (
+      nextZone.minX !== this.safeZone.minX ||
+      nextZone.maxX !== this.safeZone.maxX ||
+      nextZone.minY !== this.safeZone.minY ||
+      nextZone.maxY !== this.safeZone.maxY
+    ) {
+      this.safeZone = nextZone;
+      events.push({
+        type: 'ZONE_SHRUNK',
+        safeZone: { ...nextZone },
+      });
+    }
+
+    for (const bot of [this.bot1, this.bot2]) {
+      if (!bot || !bot.isAlive) continue;
+      if (!isWithinSafeZone(bot.position, this.safeZone)) {
+        const damage = this.suddenDeath.damagePerRound;
+        bot.hp = Math.max(0, bot.hp - damage);
+        events.push({
+          type: 'ZONE_DAMAGE',
+          botId: bot.id,
+          damage,
+          remainingHp: bot.hp,
+        });
+        if (bot.hp === 0) {
+          bot.isAlive = false;
+          events.push({
+            type: 'BOT_ELIMINATED',
+            botId: bot.id,
+            eliminatedBy: null,
+            reason: 'SUDDEN_DEATH',
+          });
+        }
+      }
+    }
+
+    this.checkWinConditions();
+
+    return {
+      roundNumber: this.roundNumber,
+      suddenDeathActive: true,
+      obstaclesActive: this.obstaclesActive,
+      safeZone: { ...this.safeZone },
+      events,
+    };
   }
 
   _setupBotStats(bot) {

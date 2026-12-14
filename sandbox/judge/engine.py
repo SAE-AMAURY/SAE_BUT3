@@ -15,6 +15,81 @@ ACTION_COSTS = {
     'PASS': 0,
 }
 
+DEFAULT_SUDDEN_DEATH_CONFIG = {
+    'enabled': True,
+    'startRound': 15,
+    'shrinkInterval': 3,
+    'damagePerRound': 15,
+    'clearObstaclesOnStart': True,
+}
+
+
+def _to_positive_int(value, fallback):
+    if isinstance(value, bool):
+        return fallback
+    try:
+        parsed = int(value)
+        return parsed if parsed > 0 else fallback
+    except (TypeError, ValueError):
+        return fallback
+
+
+def normalize_sudden_death_config(options=None):
+    """Portage exact de suddenDeath.js (Issue #58)."""
+    if options is False:
+        return {**DEFAULT_SUDDEN_DEATH_CONFIG, 'enabled': False}
+
+    if not isinstance(options, dict):
+        return dict(DEFAULT_SUDDEN_DEATH_CONFIG)
+
+    return {
+        'enabled': options.get('enabled') is not False,
+        'startRound': _to_positive_int(
+            options.get('startRound'), DEFAULT_SUDDEN_DEATH_CONFIG['startRound']
+        ),
+        'shrinkInterval': _to_positive_int(
+            options.get('shrinkInterval'), DEFAULT_SUDDEN_DEATH_CONFIG['shrinkInterval']
+        ),
+        'damagePerRound': _to_positive_int(
+            options.get('damagePerRound'), DEFAULT_SUDDEN_DEATH_CONFIG['damagePerRound']
+        ),
+        'clearObstaclesOnStart': (
+            bool(options['clearObstaclesOnStart'])
+            if 'clearObstaclesOnStart' in options
+            else DEFAULT_SUDDEN_DEATH_CONFIG['clearObstaclesOnStart']
+        ),
+    }
+
+
+def compute_safe_zone(width, height, round_number, config=None):
+    cfg = config or DEFAULT_SUDDEN_DEATH_CONFIG
+    full_zone = {'minX': 0, 'maxX': width - 1, 'minY': 0, 'maxY': height - 1}
+    if not cfg.get('enabled') or round_number < cfg['startRound']:
+        return full_zone
+
+    shrink_steps = (round_number - cfg['startRound']) // cfg['shrinkInterval'] + 1
+    max_shrink_x = max(0, (width - 2) // 2)
+    max_shrink_y = max(0, (height - 2) // 2)
+
+    shrink_x = min(shrink_steps, max_shrink_x)
+    shrink_y = min(shrink_steps, max_shrink_y)
+
+    return {
+        'minX': shrink_x,
+        'maxX': width - 1 - shrink_x,
+        'minY': shrink_y,
+        'maxY': height - 1 - shrink_y,
+    }
+
+
+def is_within_safe_zone(pos, safe_zone):
+    if not isinstance(pos, dict) or not isinstance(safe_zone, dict):
+        return False
+    return (
+        safe_zone['minX'] <= pos['x'] <= safe_zone['maxX']
+        and safe_zone['minY'] <= pos['y'] <= safe_zone['maxY']
+    )
+
 DIRECTION_DELTAS = {
     'UP': (0, -1),
     'DOWN': (0, 1),
@@ -174,6 +249,12 @@ class Grid:
     def is_obstacle(self, x, y):
         return (x, y) in self.obstacle_keys
 
+    def clear_obstacles(self):
+        removed_count = len(self.obstacles)
+        self.obstacles = []
+        self.obstacle_keys.clear()
+        return removed_count
+
     def is_cell_free(self, x, y):
         return (
             self.is_within_bounds(x, y)
@@ -258,17 +339,26 @@ class Grid:
 class CombatLoop:
     """Boucle de combat tour par tour."""
 
-    def __init__(self, grid, bot1, bot2, max_rounds=50, max_ap=3):
+    def __init__(self, grid, bot1, bot2, max_rounds=50, max_ap=3, sudden_death=None):
         self.grid = grid
         self.bot1 = bot1
         self.bot2 = bot2
         self.max_rounds = max_rounds
         self.max_ap = max_ap
+        self.sudden_death = normalize_sudden_death_config(sudden_death)
         self.round_number = 1
         self.status = 'READY'
         self.active_bot = None
         self.winner = None
         self.finish_reason = None
+        self.obstacles_active = True
+        self.safe_zone = {
+            'minX': 0,
+            'maxX': max(0, grid.width - 1),
+            'minY': 0,
+            'maxY': max(0, grid.height - 1),
+        }
+        self._last_environment_round = 0
 
     def init_combat(self):
         self._setup_bot_stats(self.bot1)
@@ -279,6 +369,98 @@ class CombatLoop:
         self.active_bot = self.bot1
         self.winner = None
         self.finish_reason = None
+        self.obstacles_active = True
+        self.safe_zone = {
+            'minX': 0,
+            'maxX': max(0, self.grid.width - 1),
+            'minY': 0,
+            'maxY': max(0, self.grid.height - 1),
+        }
+        self._last_environment_round = 0
+
+    def apply_round_environment(self):
+        if (
+            self.status != 'IN_PROGRESS'
+            or self._last_environment_round == self.round_number
+        ):
+            return {
+                'roundNumber': self.round_number,
+                'suddenDeathActive': (
+                    self.sudden_death['enabled']
+                    and self.round_number >= self.sudden_death['startRound']
+                ),
+                'obstaclesActive': self.obstacles_active,
+                'safeZone': dict(self.safe_zone),
+                'events': [],
+            }
+
+        self._last_environment_round = self.round_number
+
+        if (
+            not self.sudden_death['enabled']
+            or self.round_number < self.sudden_death['startRound']
+        ):
+            return {
+                'roundNumber': self.round_number,
+                'suddenDeathActive': False,
+                'obstaclesActive': self.obstacles_active,
+                'safeZone': dict(self.safe_zone),
+                'events': [],
+            }
+
+        events = []
+        if self.round_number == self.sudden_death['startRound']:
+            events.append(
+                {'type': 'SUDDEN_DEATH_ACTIVATED', 'round': self.round_number}
+            )
+            if self.sudden_death['clearObstaclesOnStart']:
+                removed_count = self.grid.clear_obstacles()
+                self.obstacles_active = False
+                events.append(
+                    {'type': 'OBSTACLES_CLEARED', 'removedCount': removed_count}
+                )
+
+        next_zone = compute_safe_zone(
+            self.grid.width, self.grid.height, self.round_number, self.sudden_death
+        )
+        if next_zone != self.safe_zone:
+            self.safe_zone = next_zone
+            events.append({'type': 'ZONE_SHRUNK', 'safeZone': dict(next_zone)})
+
+        for bot in (self.bot1, self.bot2):
+            if not bot or not bot.get('isAlive'):
+                continue
+            if not is_within_safe_zone(bot.get('position'), self.safe_zone):
+                damage = self.sudden_death['damagePerRound']
+                bot['hp'] = max(0, bot['hp'] - damage)
+                events.append(
+                    {
+                        'type': 'ZONE_DAMAGE',
+                        'botId': bot['id'],
+                        'damage': damage,
+                        'remainingHp': bot['hp'],
+                    }
+                )
+                if bot['hp'] == 0:
+                    bot['isAlive'] = False
+                    events.append(
+                        {
+                            'type': 'BOT_ELIMINATED',
+                            'botId': bot['id'],
+                            'eliminatedBy': None,
+                            'reason': 'SUDDEN_DEATH',
+                        }
+                    )
+
+        self.check_win_conditions()
+
+        return {
+            'roundNumber': self.round_number,
+            'suddenDeathActive': True,
+            'obstaclesActive': self.obstacles_active,
+            'safeZone': dict(self.safe_zone),
+            'events': events,
+        }
 
     def _setup_bot_stats(self, bot):
         cls_name = bot.get('class') or 'Custom'
@@ -472,14 +654,25 @@ class MatchLogger:
         self.current_round = None
         self.step_counter = 0
 
-    def start_match(self, match_id, grid, bots, max_rounds=50):
+    def start_match(self, match_id, grid, bots, max_rounds=50, sudden_death=None):
         self.match_id = match_id or self.match_id
         self.step_counter = 0
+        sudden_death_meta = (
+            {
+                'startRound': sudden_death['startRound'],
+                'shrinkInterval': sudden_death['shrinkInterval'],
+                'damagePerRound': sudden_death['damagePerRound'],
+                'clearObstaclesOnStart': sudden_death['clearObstaclesOnStart'],
+            }
+            if isinstance(sudden_death, dict) and sudden_death.get('enabled') is not False
+            else None
+        )
         self.log = {
             'metadata': {
                 'matchId': self.match_id,
                 'date': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'),
                 'maxRounds': max_rounds,
+                'suddenDeath': sudden_death_meta,
                 'grid': {
                     'width': grid.width,
                     'height': grid.height,
@@ -512,9 +705,34 @@ class MatchLogger:
                 self.current_round = r
                 return r
 
-        round_entry = {'roundNumber': round_number, 'turns': []}
+        grid_meta = self.log['metadata']['grid']
+        round_entry = {
+            'roundNumber': round_number,
+            'obstaclesActive': True,
+            'safeZone': {
+                'minX': 0,
+                'maxX': max(0, grid_meta['width'] - 1),
+                'minY': 0,
+                'maxY': max(0, grid_meta['height'] - 1),
+            },
+            'environmentEvents': [],
+            'turns': [],
+        }
         self.log['rounds'].append(round_entry)
         self.current_round = round_entry
+        return round_entry
+
+    def log_round_environment(self, round_number, env_result):
+        round_entry = self.start_round(round_number)
+        if 'obstaclesActive' in env_result:
+            round_entry['obstaclesActive'] = bool(env_result['obstaclesActive'])
+        if 'safeZone' in env_result and env_result['safeZone']:
+            round_entry['safeZone'] = dict(env_result['safeZone'])
+        for evt in env_result.get('events') or []:
+            copy_evt = dict(evt)
+            if 'safeZone' in copy_evt and isinstance(copy_evt['safeZone'], dict):
+                copy_evt['safeZone'] = dict(copy_evt['safeZone'])
+            round_entry['environmentEvents'].append(copy_evt)
         return round_entry
 
     def log_turn(self, bot_id, action, result, events, bot_states):
