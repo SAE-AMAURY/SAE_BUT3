@@ -18,19 +18,42 @@ jobs:
       - name: Configuration de Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
+
+      - name: Configuration de Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Installation de go-task
+        run: sh -c "$(curl --location https://taskfile.dev/install.sh)" -- -d -b /usr/local/bin
 
       - name: Installation des dépendances
         run: |
-          npm install
-          cd backend && npm install
-          cd ../frontend && npm install
+          npm ci
+          npm --prefix backend ci
+          npm --prefix frontend ci
 
       - name: Contrôle anti-triche sur les tests
         run: bash scripts/check-no-cheat.sh
 
+      - name: Vérification du formatage Prettier
+        run: task code
+
+      - name: Tests unitaires backend
+        run: task test:unit
+
+      - name: Tests unitaires frontend
+        run: task test:front
+
+      - name: Tests unitaires du Juge Python sandbox
+        run: task test:judge
+
+      - name: Build de production frontend
+        run: task build:front
+
       - name: Construction de l'image Sandbox
-        run: docker build -t codearena-sandbox:latest ./sandbox
+        run: task sandbox:build
 
       - name: Scan de vulnérabilités Trivy (Sandbox)
         uses: aquasecurity/trivy-action@master
