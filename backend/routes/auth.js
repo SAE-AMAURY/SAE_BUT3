@@ -5,10 +5,12 @@ import { pool } from '../db/pool.js';
 import { authenticateToken, JWT_SECRET } from '../middleware/auth.js';
 
 const router = Router();
+const MAX_PASSWORD_LENGTH = 128;
+const MAX_IDENTIFIER_LENGTH = 255;
 
 // POST /auth/register
 router.post('/register', async (req, res) => {
-  const { username, email, password } = req.body;
+  const { username, email, password } = req.body ?? {};
 
   if (
     typeof username !== 'string' ||
@@ -47,6 +49,12 @@ router.post('/register', async (req, res) => {
     return res
       .status(400)
       .json({ error: 'Le mot de passe doit comporter au moins 6 caractères.' });
+  }
+
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    return res.status(400).json({
+      error: `Le mot de passe ne doit pas dépasser ${MAX_PASSWORD_LENGTH} caractères.`,
+    });
   }
 
   try {
@@ -102,7 +110,7 @@ router.post('/register', async (req, res) => {
 
 // POST /auth/login
 router.post('/login', async (req, res) => {
-  const { identifier, password } = req.body;
+  const { identifier, password } = req.body ?? {};
 
   if (
     typeof identifier !== 'string' ||
@@ -116,6 +124,15 @@ router.post('/login', async (req, res) => {
   }
 
   const cleanIdentifier = identifier.trim();
+
+  if (
+    cleanIdentifier.length > MAX_IDENTIFIER_LENGTH ||
+    password.length > MAX_PASSWORD_LENGTH
+  ) {
+    return res
+      .status(400)
+      .json({ error: 'Paramètres de connexion invalides.' });
+  }
 
   try {
     // Query user by username or email

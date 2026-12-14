@@ -10,6 +10,7 @@ import arenaRouter, { classesRouter } from './routes/arena.js';
 import scriptsRouter from './routes/scripts.js';
 import simulationRouter from './routes/simulation.js';
 import { createCorsOptions } from './middleware/corsConfig.js';
+import { createDefaultRateLimiters } from './middleware/rateLimit.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,26 +19,48 @@ dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
 const app = express();
 const PORT = process.env.BACKEND_PORT || 3000;
+const { authLimiter, simulateLimiter, apiLimiter } =
+  createDefaultRateLimiters();
+
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
 
 app.use(cors(createCorsOptions()));
-app.use(express.json());
+app.use(express.json({ limit: '256kb' }));
 
-// OpenAPI documentation endpoint
+// OpenAPI documentation endpoint (désactivé par défaut en production)
 const swaggerPath = path.resolve(__dirname, 'swagger.json');
 let swaggerDoc = null;
 if (fs.existsSync(swaggerPath)) {
   swaggerDoc = JSON.parse(fs.readFileSync(swaggerPath, 'utf8'));
 }
 
+function isSwaggerEnabled() {
+  return (
+    process.env.NODE_ENV !== 'production' ||
+    process.env.ENABLE_SWAGGER === 'true'
+  );
+}
+
 app.get('/api-docs/swagger.json', (req, res) => {
-  if (!swaggerDoc) {
+  if (!isSwaggerEnabled() || !swaggerDoc) {
     return res.status(404).json({ error: 'Documentation non trouvée' });
   }
-  res.json(swaggerDoc);
+  return res.json(swaggerDoc);
 });
 
 app.get('/api-docs', (req, res) => {
-  res.type('html').send(`<!DOCTYPE html>
+  if (!isSwaggerEnabled()) {
+    return res.status(404).json({ error: 'Documentation non trouvée' });
+  }
+  return res.type('html').send(`<!DOCTYPE html>
 <html lang="fr">
 <head>
   <meta charset="UTF-8">
@@ -70,18 +93,33 @@ app.get('/health', async (req, res) => {
       database: 'Connected',
     });
   } catch (error) {
-    res.status(500).json({ status: 'DOWN', database: error.message });
+    const details =
+      process.env.NODE_ENV === 'production' ? 'Unavailable' : error.message;
+    res.status(500).json({ status: 'DOWN', database: details });
   }
 });
 
-// Application routes
+// Application routes + rate-limiting
+app.use('/auth/login', authLimiter);
+app.use('/auth/register', authLimiter);
 app.use('/auth', authRouter);
-app.use('/classes', classesRouter);
-app.use('/scripts', scriptsRouter);
-app.use('/api/scripts', scriptsRouter);
-app.use('/simulate', simulationRouter);
-app.use('/api/simulate', simulationRouter);
-app.use('/api', arenaRouter);
+app.use('/classes', apiLimiter, classesRouter);
+app.use('/scripts', apiLimiter, scriptsRouter);
+app.use('/api/scripts', apiLimiter, scriptsRouter);
+app.use('/simulate', simulateLimiter, simulationRouter);
+app.use('/api/simulate', simulateLimiter, simulationRouter);
+app.use('/api', apiLimiter, arenaRouter);
+
+// Gestion propre des erreurs de parsing JSON ou de taille excessive
+app.use((err, req, res, next) => {
+  if (err?.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Corps JSON invalide.' });
+  }
+  if (err?.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Charge utile trop volumineuse.' });
+  }
+  return next(err);
+});
 
 let server = null;
 if (process.env.NODE_ENV !== 'test') {

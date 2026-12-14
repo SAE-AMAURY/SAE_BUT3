@@ -7,6 +7,8 @@ import {
 } from './engine/index.js';
 
 export const MAX_CODE_LENGTH = 50000;
+export const MAX_MATCH_ID_LENGTH = 100;
+export const MAX_CLASS_NAME_LENGTH = 50;
 export const MIN_GRID_WIDTH = 4;
 export const MAX_GRID_WIDTH = 20;
 export const MIN_GRID_HEIGHT = 3;
@@ -199,10 +201,20 @@ export function normalizeSimulationPayload(rawBody) {
   );
   const obstacles = validateObstacles(opts.obstacles, gridWidth, gridHeight);
   const rawMatchId = opts.matchId ?? opts.match_id;
-  const matchId =
-    typeof rawMatchId === 'string' && rawMatchId.trim()
-      ? rawMatchId.trim()
-      : null;
+  let matchId = null;
+  if (rawMatchId !== undefined && rawMatchId !== null) {
+    if (typeof rawMatchId !== 'string') {
+      throw new SimulationError(400, 'Paramètre matchId invalide.');
+    }
+    const trimmedMatchId = rawMatchId.trim();
+    if (trimmedMatchId.length > MAX_MATCH_ID_LENGTH) {
+      throw new SimulationError(
+        400,
+        `Le paramètre matchId ne doit pas dépasser ${MAX_MATCH_ID_LENGTH} caractères.`
+      );
+    }
+    matchId = trimmedMatchId || null;
+  }
 
   const extractBotConfig = (input, label, defaultName) => {
     const code = validateBotCode(input?.code, label);
@@ -221,6 +233,12 @@ export function normalizeSimulationPayload(rawBody) {
         );
       }
       className = rawClass.trim();
+      if (className.length > MAX_CLASS_NAME_LENGTH) {
+        throw new SimulationError(
+          400,
+          `Le nom de classe de ${label} ne doit pas dépasser ${MAX_CLASS_NAME_LENGTH} caractères.`
+        );
+      }
     }
     return { code, name, classId, className };
   };
