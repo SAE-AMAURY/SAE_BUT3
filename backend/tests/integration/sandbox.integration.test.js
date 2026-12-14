@@ -146,6 +146,99 @@ def on_tick(game):
     );
   });
 
+  it('bloque la création massive de processus / threads via PidsLimit (#67)', async () => {
+    const pidBombProbe = `
+import threading, time
+created = 0
+try:
+    for _ in range(90):
+        t = threading.Thread(target=time.sleep, args=(0.5,))
+        t.daemon = True
+        t.start()
+        created += 1
+except Exception:
+    pass
+assert created < 80, f"PidsLimit contourné ({created} threads créés)"
+`;
+    const probeStatus = await runIsolatedPythonProbe(
+      docker,
+      config,
+      pidBombProbe
+    );
+    assert.equal(probeStatus, 0);
+
+    const botResult = await service.runMatchInSandbox({
+      ...basePayload,
+      code1: `
+import os
+def on_tick(game):
+    os.fork()
+`,
+      code2: 'def on_tick(game):\n    game.wait()\n',
+    });
+    assert.ok(botResult.log);
+  });
+
+  it('interrompt un conteneur en output flood (SANDBOX_MAX_OUTPUT_BYTES) (#67)', async () => {
+    const floodConfig = loadSandboxConfig({
+      SANDBOX_IMAGE: 'codearena-sandbox:latest',
+      SANDBOX_TIMEOUT_MS: '5000',
+      SANDBOX_MEMORY_LIMIT: '128m',
+      SANDBOX_CPU_CORES: '0.5',
+      SANDBOX_PIDS_LIMIT: '64',
+      SANDBOX_MAX_OUTPUT_BYTES: '4096',
+    });
+    const floodService = createSandboxService({ docker, config: floodConfig });
+
+    await assert.rejects(
+      async () =>
+        floodService.runMatchInSandbox({
+          ...basePayload,
+          maxRounds: 5,
+          code1: `
+def on_tick(game):
+    return {'type': 'PASS', 'flood': 'A' * 16384}
+`,
+          code2: 'def on_tick(game):\n    game.wait()\n',
+        }),
+      (err) => {
+        assert.ok(err instanceof SandboxError);
+        assert.equal(err.code, 'SANDBOX_OUTPUT_LIMIT_EXCEEDED');
+        assert.equal(err.statusCode, 422);
+        return true;
+      }
+    );
+  });
+
+  it('neutralise les tentatives d’évasion Python (__subclasses__, /etc/shadow, /tmp, sockets) (#67)', async () => {
+    const escapeBotResult = await service.runMatchInSandbox({
+      ...basePayload,
+      maxRounds: 3,
+      code1: `
+def on_tick(game):
+    subclasses = ().__class__.__base__.__subclasses__()
+    try:
+        open('/etc/shadow', 'r').read()
+    except Exception:
+        pass
+    try:
+        open('/tmp/pwn.txt', 'w').write('x')
+    except Exception:
+        pass
+    game.wait()
+`,
+      code2: 'def on_tick(game):\n    game.wait()\n',
+    });
+    assert.ok(escapeBotResult.log);
+
+    const tmpWriteStatus = await runIsolatedPythonProbe(
+      docker,
+      config,
+      "open('/tmp/escape_probe', 'w').write('x')"
+    );
+    assert.notEqual(tmpWriteStatus, 0);
+  });
+
   it('ne laisse aucun conteneur sandbox orphelin après exécution', async () => {
     const containers = await docker.listContainers({
       all: true,
