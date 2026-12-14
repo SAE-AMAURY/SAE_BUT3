@@ -20,6 +20,7 @@ import {
 } from './services/matchmakingQueue.js';
 import { createMatchRepository } from './services/matchRepository.js';
 import { createMatchmakingService } from './services/matchmakingService.js';
+import { createMatchSocketHandler } from './services/matchSocketHandler.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -135,6 +136,7 @@ let io = null;
 let socketRegistry = null;
 let matchmakingQueue = null;
 let matchmakingService = null;
+let matchSocketHandler = null;
 
 if (process.env.NODE_ENV !== 'test') {
   server = http.createServer(app);
@@ -147,16 +149,23 @@ if (process.env.NODE_ENV !== 'test') {
     registry: socketRegistry,
     onConnection(socket, user) {
       queueController?.attachSocket(socket, user);
+      matchSocketHandler?.attachSocket(socket, user);
     },
     onDisconnect(socket, user) {
       queueController?.handleDisconnect(socket, user);
     },
   });
   io = socketSetup.io;
+  matchSocketHandler = createMatchSocketHandler({
+    io,
+    registry: socketRegistry,
+  });
   queueController = createMatchmakingQueueController({
     io,
     registry: socketRegistry,
     queue: matchmakingQueue,
+    isPlayerInActiveMatch: (playerId) =>
+      matchSocketHandler?.isPlayerInActiveMatch(playerId) ?? false,
     onQueueJoined() {
       matchmakingService?.tryPair();
     },
@@ -166,11 +175,15 @@ if (process.env.NODE_ENV !== 'test') {
     matchRepository,
     queueController,
     registry: socketRegistry,
+    onMatchCreated(event) {
+      matchSocketHandler?.registerMatch(event);
+    },
   });
   matchmakingService.start();
 
   server.on('close', () => {
     matchmakingService?.stop();
+    matchSocketHandler?.cleanup();
   });
 
   server.listen(PORT, () => {
@@ -185,4 +198,5 @@ export {
   socketRegistry,
   matchmakingQueue,
   matchmakingService,
+  matchSocketHandler,
 };
