@@ -25,6 +25,7 @@ import {
   TIMER_PHASES,
   createMatchTimerManager,
 } from './services/matchTimer.js';
+import { createMatchSubmissionHandler } from './services/matchSubmissionHandler.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -142,6 +143,7 @@ let matchmakingQueue = null;
 let matchmakingService = null;
 let matchSocketHandler = null;
 let matchTimerManager = null;
+let matchSubmissionHandler = null;
 
 if (process.env.NODE_ENV !== 'test') {
   server = http.createServer(app);
@@ -155,9 +157,11 @@ if (process.env.NODE_ENV !== 'test') {
     onConnection(socket, user) {
       queueController?.attachSocket(socket, user);
       matchSocketHandler?.attachSocket(socket, user);
+      matchSubmissionHandler?.attachSocket(socket, user);
     },
     onDisconnect(socket, user) {
       queueController?.handleDisconnect(socket, user);
+      matchSubmissionHandler?.handleDisconnect(socket, user);
     },
   });
   io = socketSetup.io;
@@ -169,12 +173,26 @@ if (process.env.NODE_ENV !== 'test') {
         matchId: session.matchId,
         roundNumber: session.currentRound,
         phase: TIMER_PHASES.CODING,
+        onExpire(info) {
+          matchSubmissionHandler?.handleCodingTimerExpired(info);
+        },
       });
+    },
+    onPlayerReconnected(session, playerId) {
+      matchSubmissionHandler?.handlePlayerReconnected(
+        session.matchId,
+        playerId
+      );
     },
   });
   matchTimerManager = createMatchTimerManager({
     io,
     matchSocketHandler,
+  });
+  matchSubmissionHandler = createMatchSubmissionHandler({
+    matchSocketHandler,
+    matchTimerManager,
+    registry: socketRegistry,
   });
   queueController = createMatchmakingQueueController({
     io,
@@ -199,6 +217,7 @@ if (process.env.NODE_ENV !== 'test') {
 
   server.on('close', () => {
     matchmakingService?.stop();
+    matchSubmissionHandler?.cleanup();
     matchTimerManager?.stopAll();
     matchSocketHandler?.cleanup();
   });
@@ -217,4 +236,5 @@ export {
   matchmakingService,
   matchSocketHandler,
   matchTimerManager,
+  matchSubmissionHandler,
 };
