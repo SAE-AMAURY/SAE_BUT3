@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { defineAsyncComponent } from 'vue';
 import { useScripts } from '../composables/useScripts.js';
 import { useReplayPlayer } from '../composables/useReplayPlayer.js';
+import { useTraining } from '../composables/useTraining.js';
+import { BOT_API_REFERENCE, STARTER_SCRIPT } from '../utils/botTemplates.js';
 import { DEFAULT_GRID, botColor, drawArena } from '../utils/arenaRenderer.js';
 import demoReplay from '../assets/replays/demo-match.json';
 const CodeEditor = defineAsyncComponent(
@@ -18,15 +20,19 @@ const speeds = [0.5, 1, 2, 4];
 const saveState = ref('idle');
 const saveMessage = ref('');
 let canvasResizeObserver;
-const botCode = ref(`# Script du bot Alpha-Guerrier
-def on_tick(game):
-    enemy = game.nearest_enemy()
+const botCode = ref(STARTER_SCRIPT);
 
-    if enemy and game.distance_to(enemy) < 120:
-        game.attack(enemy)
-    else:
-        game.move_towards(enemy)
-`);
+const {
+  opponents,
+  opponentId,
+  opponent,
+  running: soloRunning,
+  error: soloError,
+  outcome: soloOutcome,
+  mode: soloMode,
+  loadLatestScript,
+  runSolo,
+} = useTraining();
 
 const {
   replay,
@@ -48,7 +54,7 @@ const {
   previousTurn,
 } = useReplayPlayer();
 
-// En attendant l'endpoint de simulation (#32), on rejoue un match de démo.
+// Match de démo affiché tant qu'aucun entraînement solo n'a été lancé.
 load(demoReplay);
 
 const grid = computed(() => replay.value?.grid ?? DEFAULT_GRID);
@@ -89,6 +95,8 @@ const statusLabel = computed(() => {
 });
 
 onMounted(() => {
+  restoreLatestScript();
+
   const canvas = canvasRef.value;
   if (!canvas) return;
 
@@ -136,6 +144,26 @@ async function handleReplayFile(event) {
   if (!file) return;
   load(await file.text());
   event.target.value = '';
+}
+
+/** Recharge le dernier script sauvegardé, sauf si le joueur a déjà tapé. */
+async function restoreLatestScript() {
+  try {
+    const saved = await loadLatestScript();
+    if (saved && botCode.value === STARTER_SCRIPT) {
+      botCode.value = saved;
+      saveMessage.value = 'Dernier script sauvegardé chargé.';
+    }
+  } catch (error) {
+    saveState.value = 'error';
+    saveMessage.value = `Script sauvegardé indisponible : ${error.message}`;
+  }
+}
+
+async function handleRunSolo() {
+  const log = await runSolo(botCode.value);
+  if (!log || !load(log)) return;
+  if (!isPlaying.value) toggle();
 }
 
 async function handleSaveCode() {
@@ -358,10 +386,134 @@ async function handleSaveCode() {
             </span>
           </div>
         </div>
+
+        <!-- Aide API Bot (#97) -->
+        <details
+          id="bot-api-help"
+          class="w-full mt-4 rounded-lg border border-arena-soft/20 bg-arena-bg/60 group"
+        >
+          <summary
+            class="flex items-center justify-between gap-3 px-3 py-2 cursor-pointer select-none text-sm font-bold text-slate-200"
+          >
+            <span class="flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-arena-amber"></span>
+              Aide API Bot
+              <code class="font-mono text-xs text-arena-primary font-normal"
+                >on_tick(game)</code
+              >
+            </span>
+            <span
+              class="text-arena-soft/70 text-xs transition-transform group-open:rotate-180"
+              >▼</span
+            >
+          </summary>
+          <div class="px-3 pb-3 space-y-4 text-xs">
+            <p class="text-arena-soft/90 leading-relaxed">
+              Votre script doit définir
+              <code class="font-mono text-arena-primary"
+                >def on_tick(game):</code
+              >. Elle est appelée chaque fois que votre bot doit agir et ne
+              réalise
+              <strong class="text-slate-200">qu'une action par appel</strong>.
+              Chaque bot dispose de points d'action (PA) par round ; les
+              distances se comptent en cases.
+            </p>
+            <section v-for="section in BOT_API_REFERENCE" :key="section.title">
+              <h3
+                class="text-[11px] font-bold uppercase tracking-widest text-arena-soft/70 mb-1.5"
+              >
+                {{ section.title }}
+              </h3>
+              <dl class="space-y-1.5">
+                <div
+                  v-for="entry in section.entries"
+                  :key="entry.name"
+                  class="grid sm:grid-cols-[minmax(0,16rem)_1fr] gap-x-3 gap-y-0.5"
+                >
+                  <dt class="font-mono text-arena-primary break-words">
+                    {{ entry.signature }}
+                  </dt>
+                  <dd class="text-arena-soft/90">{{ entry.description }}</dd>
+                </div>
+              </dl>
+            </section>
+          </div>
+        </details>
       </div>
 
       <!-- Status Panel (1 col) -->
       <div class="space-y-4">
+        <!-- Entraînement solo (#97) -->
+        <div
+          class="bg-arena-deep/80 border border-arena-soft/20 rounded-xl p-4 shadow-xl space-y-3"
+        >
+          <h2
+            class="text-sm font-bold uppercase tracking-wider text-arena-soft/80"
+          >
+            Entra&icirc;nement solo
+          </h2>
+
+          <div class="space-y-1">
+            <label for="solo-opponent" class="text-xs text-arena-soft/80"
+              >Adversaire IA</label
+            >
+            <select
+              id="solo-opponent"
+              v-model="opponentId"
+              :disabled="soloRunning"
+              class="w-full text-sm bg-arena-bg text-slate-200 border border-arena-soft/20 rounded-md px-2 py-1.5"
+            >
+              <option v-for="ia in opponents" :key="ia.id" :value="ia.id">
+                {{ ia.name }} ({{ ia.class }})
+              </option>
+            </select>
+            <p class="text-xs text-arena-soft/70">{{ opponent.description }}</p>
+          </div>
+
+          <button
+            id="btn-run-solo"
+            type="button"
+            :disabled="soloRunning"
+            @click="handleRunSolo"
+            class="w-full px-4 py-2 rounded-lg font-semibold text-sm text-arena-bg bg-gradient-to-r from-arena-primary to-arena-soft hover:from-arena-soft hover:to-arena-primary shadow-md shadow-arena-primary/20 disabled:opacity-50 disabled:cursor-wait transition-all"
+          >
+            {{ soloRunning ? 'Simulation en cours…' : '▶ Tester en solo' }}
+          </button>
+
+          <p
+            v-if="soloError"
+            role="alert"
+            class="px-3 py-2 rounded-lg text-xs bg-arena-coral/10 border border-arena-coral/40 text-arena-pink"
+          >
+            {{ soloError }}
+          </p>
+          <div
+            v-else-if="soloOutcome"
+            role="status"
+            class="px-3 py-2 rounded-lg text-xs border"
+            :class="{
+              'bg-arena-primary/10 border-arena-primary/40 text-arena-primary':
+                soloOutcome.tone === 'win',
+              'bg-arena-coral/10 border-arena-coral/40 text-arena-pink':
+                soloOutcome.tone === 'loss',
+              'bg-arena-amber/10 border-arena-amber/40 text-arena-amber':
+                soloOutcome.tone === 'draw',
+            }"
+          >
+            <p class="font-bold text-sm">{{ soloOutcome.title }}</p>
+            <p v-if="soloOutcome.detail">{{ soloOutcome.detail }}</p>
+          </div>
+          <p
+            v-if="soloMode === 'internal'"
+            class="text-[11px] leading-snug text-arena-soft/60"
+          >
+            Moteur interne : la strat&eacute;gie est d&eacute;duite des
+            mots-cl&eacute;s de votre script (attaque, fuite, attente). Le code
+            Python est r&eacute;ellement ex&eacute;cut&eacute; quand la sandbox
+            Docker est activ&eacute;e.
+          </p>
+        </div>
+
         <!-- Bot Cards -->
         <div
           class="bg-arena-deep/80 border border-arena-soft/20 rounded-xl p-4 shadow-xl space-y-4"
