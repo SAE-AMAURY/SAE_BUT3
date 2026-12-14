@@ -50,6 +50,13 @@ function handleLogout() {
                 Accueil
               </RouterLink>
               <RouterLink
+                to="/classes"
+                class="px-3.5 py-2 rounded-lg text-sm font-medium text-arena-soft hover:text-white hover:bg-arena-deep transition-colors"
+                active-class="text-arena-primary bg-arena-deep/90 font-semibold"
+              >
+                Classes
+              </RouterLink>
+              <RouterLink
                 to="/arena"
                 class="px-3.5 py-2 rounded-lg text-sm font-medium text-arena-soft hover:text-white hover:bg-arena-deep transition-colors"
                 active-class="text-arena-primary bg-arena-deep/90 font-semibold"
