@@ -3,7 +3,7 @@
 import io
 import sys
 
-from .engine import CombatLoop, Grid, MatchLogger
+from .engine import CombatLoop, Grid, MatchLogger, normalize_sudden_death_config
 
 SAFE_BUILTINS = {
     'abs': abs,
@@ -91,11 +91,21 @@ def _extract_position(target):
 class GameContext:
     """API exposée à la fonction joueur def on_tick(game)."""
 
-    def __init__(self, self_bot, opponent_bot, grid, round_number):
+    def __init__(
+        self,
+        self_bot,
+        opponent_bot,
+        grid,
+        round_number,
+        safe_zone=None,
+        sudden_death_active=False,
+    ):
         self._raw_self = self_bot
         self._raw_opponent = opponent_bot
         self._grid = grid
         self.round_number = round_number
+        self.safe_zone = dict(safe_zone) if safe_zone else None
+        self.sudden_death_active = bool(sudden_death_active)
         self.self = _build_bot_view(self_bot)
         self.me = self.self
         self._queued_action = None
@@ -126,6 +136,8 @@ class GameContext:
             'self': self.self,
             'enemies': enemies,
             'grid': self._grid.get_snapshot(),
+            'safeZone': dict(self.safe_zone) if self.safe_zone else None,
+            'suddenDeathActive': self.sudden_death_active,
         }
 
     def move(self, direction):
@@ -247,19 +259,41 @@ def run_match(payload):
 
     max_rounds = payload.get('maxRounds') or 50
     match_id = payload.get('matchId')
+    sudden_death_config = normalize_sudden_death_config(payload.get('suddenDeath'))
 
-    combat = CombatLoop(grid=grid, bot1=bot1, bot2=bot2, max_rounds=max_rounds)
+    combat = CombatLoop(
+        grid=grid,
+        bot1=bot1,
+        bot2=bot2,
+        max_rounds=max_rounds,
+        sudden_death=sudden_death_config,
+    )
     combat.init_combat()
 
     logger = MatchLogger(match_id=match_id)
-    logger.start_match(match_id=match_id, grid=grid, bots=[bot1, bot2], max_rounds=max_rounds)
+    logger.start_match(
+        match_id=match_id,
+        grid=grid,
+        bots=[bot1, bot2],
+        max_rounds=max_rounds,
+        sudden_death=sudden_death_config,
+    )
 
     fn1, err1 = compile_bot_script(payload.get('code1', ''))
     fn2, err2 = compile_bot_script(payload.get('code2', ''))
 
+    last_logged_env_round = 0
+
     while not combat.is_game_over() and combat.round_number <= max_rounds:
         round_number = combat.round_number
         logger.start_round(round_number)
+
+        if round_number != last_logged_env_round:
+            last_logged_env_round = round_number
+            env_result = combat.apply_round_environment()
+            logger.log_round_environment(round_number, env_result)
+            if combat.is_game_over():
+                break
 
         active_bot = combat.active_bot
         is_bot1 = active_bot['id'] == bot1['id']
@@ -271,7 +305,17 @@ def run_match(payload):
         action = {'type': 'PASS'}
 
         if callable(decision_fn):
-            ctx = GameContext(active_bot, opponent, grid, round_number)
+            ctx = GameContext(
+                active_bot,
+                opponent,
+                grid,
+                round_number,
+                safe_zone=combat.safe_zone,
+                sudden_death_active=(
+                    sudden_death_config['enabled']
+                    and round_number >= sudden_death_config['startRound']
+                ),
+            )
             captured_out = io.StringIO()
             old_stdout = sys.stdout
             try:

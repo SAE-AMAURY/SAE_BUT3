@@ -10,15 +10,26 @@ export class MatchLogger {
     this.stepCounter = 0;
   }
 
-  startMatch({ matchId, grid, bots = [], maxRounds = 50 }) {
+  startMatch({ matchId, grid, bots = [], maxRounds = 50, suddenDeath = null }) {
     this.matchId = matchId || this.matchId;
     this.stepCounter = 0;
+
+    const suddenDeathMeta =
+      suddenDeath && suddenDeath.enabled !== false
+        ? {
+            startRound: suddenDeath.startRound,
+            shrinkInterval: suddenDeath.shrinkInterval,
+            damagePerRound: suddenDeath.damagePerRound,
+            clearObstaclesOnStart: suddenDeath.clearObstaclesOnStart,
+          }
+        : null;
 
     this.log = {
       metadata: {
         matchId: this.matchId,
         date: new Date().toISOString(),
         maxRounds,
+        suddenDeath: suddenDeathMeta,
         grid: {
           width: grid?.width ?? 10,
           height: grid?.height ?? 10,
@@ -52,13 +63,45 @@ export class MatchLogger {
 
     let round = this.log.rounds.find((r) => r.roundNumber === roundNumber);
     if (!round) {
+      const width = this.log.metadata.grid?.width ?? 10;
+      const height = this.log.metadata.grid?.height ?? 10;
       round = {
         roundNumber,
+        obstaclesActive: true,
+        safeZone: {
+          minX: 0,
+          maxX: Math.max(0, width - 1),
+          minY: 0,
+          maxY: Math.max(0, height - 1),
+        },
+        environmentEvents: [],
         turns: [],
       };
       this.log.rounds.push(round);
     }
     this.currentRound = round;
+    return round;
+  }
+
+  logRoundEnvironment(
+    roundNumber,
+    { safeZone, obstaclesActive, events = [] } = {}
+  ) {
+    const round = this.startRound(roundNumber);
+    if (typeof obstaclesActive === 'boolean') {
+      round.obstaclesActive = obstaclesActive;
+    }
+    if (safeZone) {
+      round.safeZone = { ...safeZone };
+    }
+    if (Array.isArray(events) && events.length > 0) {
+      round.environmentEvents.push(
+        ...events.map((e) => ({
+          ...e,
+          ...(e.safeZone ? { safeZone: { ...e.safeZone } } : {}),
+        }))
+      );
+    }
     return round;
   }
 
