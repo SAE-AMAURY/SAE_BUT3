@@ -1,3 +1,4 @@
+import http from 'node:http';
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
@@ -11,6 +12,7 @@ import scriptsRouter from './routes/scripts.js';
 import simulationRouter from './routes/simulation.js';
 import { createCorsOptions } from './middleware/corsConfig.js';
 import { createDefaultRateLimiters } from './middleware/rateLimit.js';
+import { createSocketServer } from './services/socketServer.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -122,10 +124,18 @@ app.use((err, req, res, next) => {
 });
 
 let server = null;
+let io = null;
+let socketRegistry = null;
+
 if (process.env.NODE_ENV !== 'test') {
-  server = app.listen(PORT, () => {
+  server = http.createServer(app);
+  const socketSetup = createSocketServer(server);
+  io = socketSetup.io;
+  socketRegistry = socketSetup.registry;
+
+  server.listen(PORT, () => {
     console.log(`Backend opérationnel sur http://localhost:${PORT}`);
   });
 }
 
-export { app, server };
+export { app, server, io, socketRegistry };
