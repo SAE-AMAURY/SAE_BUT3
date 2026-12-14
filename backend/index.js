@@ -21,6 +21,10 @@ import {
 import { createMatchRepository } from './services/matchRepository.js';
 import { createMatchmakingService } from './services/matchmakingService.js';
 import { createMatchSocketHandler } from './services/matchSocketHandler.js';
+import {
+  TIMER_PHASES,
+  createMatchTimerManager,
+} from './services/matchTimer.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -137,6 +141,7 @@ let socketRegistry = null;
 let matchmakingQueue = null;
 let matchmakingService = null;
 let matchSocketHandler = null;
+let matchTimerManager = null;
 
 if (process.env.NODE_ENV !== 'test') {
   server = http.createServer(app);
@@ -159,6 +164,17 @@ if (process.env.NODE_ENV !== 'test') {
   matchSocketHandler = createMatchSocketHandler({
     io,
     registry: socketRegistry,
+    onBothPlayersReady(session) {
+      matchTimerManager?.startPhase({
+        matchId: session.matchId,
+        roundNumber: session.currentRound,
+        phase: TIMER_PHASES.CODING,
+      });
+    },
+  });
+  matchTimerManager = createMatchTimerManager({
+    io,
+    matchSocketHandler,
   });
   queueController = createMatchmakingQueueController({
     io,
@@ -183,6 +199,7 @@ if (process.env.NODE_ENV !== 'test') {
 
   server.on('close', () => {
     matchmakingService?.stop();
+    matchTimerManager?.stopAll();
     matchSocketHandler?.cleanup();
   });
 
@@ -199,4 +216,5 @@ export {
   matchmakingQueue,
   matchmakingService,
   matchSocketHandler,
+  matchTimerManager,
 };
