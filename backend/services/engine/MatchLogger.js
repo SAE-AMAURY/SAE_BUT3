@@ -129,6 +129,7 @@ export class MatchLogger {
         position: b.position ? { ...b.position } : null,
         direction: b.direction || 'EAST',
         isAlive: b.isAlive !== false && (b.hp === undefined || b.hp > 0),
+        shieldActive: Boolean(b.shieldActive),
       })),
     };
 

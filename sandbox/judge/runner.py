@@ -73,6 +73,7 @@ def _build_bot_view(bot):
         position=dict(pos) if pos else None,
         direction=bot.get('direction', 'EAST'),
         isAlive=bot.get('isAlive', True),
+        shieldActive=bool(bot.get('shieldActive', False)),
         **{'class': bot.get('class')},
     )
 
@@ -192,6 +193,23 @@ class GameContext:
     def pass_turn(self):
         return self.wait()
 
+    def charge(self, direction):
+        action = {'type': 'CHARGE', 'direction': str(direction).upper()}
+        self._queued_action = action
+        return action
+
+    def shield(self):
+        action = {'type': 'SHIELD'}
+        self._queued_action = action
+        return action
+
+    def snipe(self, target=None):
+        action = {'type': 'SNIPE'}
+        if isinstance(target, dict) and target.get('id'):
+            action['targetId'] = target['id']
+        self._queued_action = action
+        return action
+
 
 def compile_bot_script(code):
     """Compile un script joueur et retourne (on_tick_fn, compile_error)."""
@@ -226,6 +244,7 @@ def _bot_states_snapshot(bot1, bot2):
             'position': dict(b['position']) if b.get('position') else None,
             'direction': b.get('direction', 'EAST'),
             'isAlive': b.get('isAlive', True),
+            'shieldActive': bool(b.get('shieldActive', False)),
         }
         for b in (bot1, bot2)
     ]
@@ -352,7 +371,67 @@ def run_match(payload):
                         'attackerId': active_bot['id'],
                         'targetId': opponent['id'] if opponent else None,
                         'damage': result.get('damage'),
+                        'shieldAbsorbed': result.get('shieldAbsorbed', 0),
                         'remainingHp': opponent['hp'] if opponent else None,
+                    }
+                )
+                if result.get('elimination'):
+                    events.append(
+                        {
+                            'type': 'BOT_ELIMINATED',
+                            'botId': opponent['id'] if opponent else None,
+                            'eliminatedBy': active_bot['id'],
+                        }
+                    )
+            elif action['type'] == 'CHARGE':
+                if result.get('stepsMoved', 0) > 0:
+                    events.append(
+                        {
+                            'type': 'BOT_MOVED',
+                            'botId': active_bot['id'],
+                            'from': previous_pos,
+                            'to': dict(active_bot['position']),
+                            'direction': active_bot['direction'],
+                        }
+                    )
+                events.append(
+                    {
+                        'type': 'SKILL_USED',
+                        'skill': 'charge',
+                        'botId': active_bot['id'],
+                        'targetId': result.get('targetId'),
+                        'damage': result.get('damage', 0),
+                        'shieldAbsorbed': result.get('shieldAbsorbed', 0),
+                    }
+                )
+                if result.get('elimination'):
+                    events.append(
+                        {
+                            'type': 'BOT_ELIMINATED',
+                            'botId': opponent['id'] if opponent else None,
+                            'eliminatedBy': active_bot['id'],
+                        }
+                    )
+            elif action['type'] == 'SHIELD':
+                events.append(
+                    {
+                        'type': 'SKILL_USED',
+                        'skill': 'shield',
+                        'botId': active_bot['id'],
+                        'targetId': None,
+                        'damage': 0,
+                        'shieldAbsorbed': 0,
+                    }
+                )
+            elif action['type'] == 'SNIPE':
+                events.append(
+                    {
+                        'type': 'SKILL_USED',
+                        'skill': 'snipe',
+                        'botId': active_bot['id'],
+                        'targetId': opponent['id'] if opponent else None,
+                        'damage': result.get('damage'),
+                        'shieldAbsorbed': result.get('shieldAbsorbed', 0),
                     }
                 )
                 if result.get('elimination'):
