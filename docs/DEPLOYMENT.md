@@ -123,6 +123,12 @@ SANDBOX_MEMORY_LIMIT=128m
 SANDBOX_CPU_CORES=0.5
 SANDBOX_PIDS_LIMIT=64
 SANDBOX_MAX_OUTPUT_BYTES=1048576
+
+# Multijoueur & Timers (v0.2+)
+MATCH_CODING_TIMER_SECONDS=120
+MATCH_ROUND_TIMER_SECONDS=60
+MATCH_RECONNECT_GRACE_SECONDS=30
+MATCHMAKING_TIMEOUT_MS=30000
 ```
 
 > Vérifier que `docker-compose.yml` lie bien PostgreSQL à `127.0.0.1:${DB_PORT:-5432}:5432` : Docker contourne `firewalld` via `iptables`, donc ce binding local est indispensable pour fermer le port `5432` vers l'extérieur.
@@ -219,16 +225,42 @@ sudo certbot renew --dry-run
 
 ---
 
-## 12. Procédure de mise à jour ultérieure
+## 12. Procédure de mise à jour ultérieure (`v0.2` / `v1.0`)
 
-```bash
-cd /opt/codearena
-git pull
-npm --prefix backend ci --omit=dev
-npm --prefix frontend ci
-npm --prefix frontend run build
-sudo restorecon -Rv /opt/codearena/frontend/dist
-docker build -t codearena-sandbox:latest ./sandbox
-sudo systemctl restart codearena-backend
-sudo systemctl reload nginx
-```
+Le volume Docker `pgdata` conserve les données PostgreSQL entre les redémarrages : **ne jamais exécuter `task db:reset` ou `docker compose down -v` en production**.
+
+1. **Sauvegarde préventive de la base de données** :
+   ```bash
+   mkdir -p /opt/codearena/backups
+   docker exec codearena_postgres pg_dump -U codearena -d codearena_db > "/opt/codearena/backups/codearena_$(date +%F_%H%M%S).sql"
+   ```
+
+2. **Récupération du code et mise à jour des variables `.env`** :
+   ```bash
+   cd /opt/codearena
+   git pull
+   diff -u .env.dist .env || true
+   ```
+   Compléter `/opt/codearena/.env` avec les nouvelles variables éventuelles (notamment `MATCH_CODING_TIMER_SECONDS`, `MATCH_ROUND_TIMER_SECONDS`, `MATCH_RECONNECT_GRACE_SECONDS`, `MATCHMAKING_TIMEOUT_MS` à partir de `v0.2`).
+
+3. **Application des migrations BDD idempotentes (sans perte de `pgdata`)** :
+   ```bash
+   cd /opt/codearena
+   npm --prefix backend ci --omit=dev
+   task db:migrate
+   # (ou sans go-task sur la VM : node /opt/codearena/backend/db/migrate.js)
+   ```
+
+4. **Rebuild Frontend / Sandbox & redémarrage des services** :
+   ```bash
+   npm --prefix frontend ci
+   npm --prefix frontend run build
+   sudo restorecon -Rv /opt/codearena/frontend/dist
+   docker build -t codearena-sandbox:latest ./sandbox
+   sudo systemctl restart codearena-backend
+   sudo systemctl reload nginx
+   ```
+
+### Spécificités par jalon
+- **Passage `v0.2` (Multijoueur)** : vérifier la présence des variables de timer dans `/opt/codearena/.env`, déployer la configuration Nginx avec `location /socket.io/` (`wss://`), tester `nginx -t` puis valider la connexion WebSocket.
+- **Passage `v1.0` (Finale)** : exécuter `task db:migrate` pour les évolutions ELO/missions, vérifier l'ensemble de la recette sécurité (`#67` : rate-limit, sandbox, scans).

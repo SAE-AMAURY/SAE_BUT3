@@ -74,8 +74,25 @@ CREATE TABLE IF NOT EXISTS mission_progression (
     mission_id SERIAL PRIMARY KEY,
     description TEXT NOT NULL,
     required_wins INT NOT NULL,
-    conditional_class_id INT REFERENCES class(class_id) ON DELETE SET NULL
+    conditional_class_id INT REFERENCES class(class_id) ON DELETE SET NULL,
+    CONSTRAINT uq_mission_description UNIQUE (description)
 );
+
+-- 3b. Évolution idempotente de la table MISSION_PROGRESSION (Issue #102)
+DO $$
+BEGIN
+    DELETE FROM mission_progression mp
+    USING mission_progression dup
+    WHERE mp.description = dup.description
+      AND mp.mission_id > dup.mission_id;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'uq_mission_description'
+    ) THEN
+        ALTER TABLE mission_progression
+        ADD CONSTRAINT uq_mission_description UNIQUE (description);
+    END IF;
+END $$;
 
 -- 4. Contrainte clé étrangère vers MISSION_PROGRESSION
 DO $$
@@ -184,8 +201,8 @@ ON CONFLICT (name) DO UPDATE SET
 -- Missions initiales
 INSERT INTO mission_progression (description, required_wins, conditional_class_id) VALUES
 ('Remporter 3 victoires en duel', 3, NULL),
-('Remporter 5 victoires avec la classe Guerrier', 5, 1)
-ON CONFLICT DO NOTHING;
+('Remporter 5 victoires avec la classe Guerrier', 5, (SELECT class_id FROM class WHERE name = 'Guerrier'))
+ON CONFLICT (description) DO NOTHING;
 
 -- Utilisateur de test initial (Mot de passe: password123, hash bcrypt)
 INSERT INTO "user" (username, email, password, elo_rank) VALUES
