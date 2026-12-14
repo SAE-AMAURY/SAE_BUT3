@@ -27,6 +27,8 @@ jobs:
 
       - name: Configuration de Task
         uses: arduino/setup-task@v2
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Installation des dépendances
         env:
@@ -64,6 +66,8 @@ jobs:
 
       - name: Configuration de Task
         uses: arduino/setup-task@v2
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Construction de l'image Sandbox
         run: task sandbox:build
