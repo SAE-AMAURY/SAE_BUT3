@@ -7,7 +7,7 @@ on:
     branches: [ main, develop ]
 
 jobs:
-  quality-and-security:
+  quality-and-tests:
     runs-on: ubuntu-latest
     steps:
       - name: Récupération du code
@@ -20,17 +20,53 @@ jobs:
         with:
           node-version: 20
 
+      - name: Configuration de Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Configuration de Task
+        uses: arduino/setup-task@v2
+
       - name: Installation des dépendances
+        env:
+          HUSKY: '0'
         run: |
-          npm install
-          cd backend && npm install
-          cd ../frontend && npm install
+          npm ci
+          npm --prefix backend ci
+          npm --prefix frontend ci
 
       - name: Contrôle anti-triche sur les tests
         run: bash scripts/check-no-cheat.sh
 
+      - name: Vérification du formatage Prettier
+        run: task code
+
+      - name: Tests unitaires backend
+        run: task test:unit
+
+      - name: Tests unitaires frontend
+        run: task test:front
+
+      - name: Tests unitaires du Juge Python
+        run: task test:judge
+
+      - name: Build production frontend
+        run: task build:front
+
+  sandbox-and-security:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupération du code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configuration de Task
+        uses: arduino/setup-task@v2
+
       - name: Construction de l'image Sandbox
-        run: docker build -t codearena-sandbox:latest ./sandbox
+        run: task sandbox:build
 
       - name: Scan de vulnérabilités Trivy (Sandbox)
         uses: aquasecurity/trivy-action@master

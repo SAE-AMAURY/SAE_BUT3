@@ -9,7 +9,7 @@ BLUE='\033[0;34m'
 YELLOW='\033[0;33m'
 NC='\033[0m'
 
-TEST_PATHS="^(backend/tests/|frontend/e2e/|tests/)"
+TEST_PATHS="^(backend/tests/|frontend/tests/|frontend/e2e/|sandbox/tests/|tests/)"
 
 RULE_PATHS=()
 RULE_RE=()
