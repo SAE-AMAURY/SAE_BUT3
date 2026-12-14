@@ -13,6 +13,15 @@ ACTION_COSTS = {
     'MOVE': 1,
     'ATTACK': 2,
     'PASS': 0,
+    'CHARGE': 3,
+    'SHIELD': 2,
+    'SNIPE': 3,
+}
+
+CLASS_SKILLS = {
+    'CHARGE': 'Guerrier',
+    'SHIELD': 'Tank',
+    'SNIPE': 'Sniper',
 }
 
 DEFAULT_SUDDEN_DEATH_CONFIG = {
@@ -480,6 +489,19 @@ class CombatLoop:
             bot['maxAp'] = 2 if cls_name == 'Tank' else self.max_ap
         bot['ap'] = bot['maxAp']
         bot['isAlive'] = bot['hp'] > 0
+        bot['shieldActive'] = False
+
+    def _apply_damage(self, target, raw_damage):
+        shield_absorbed = 0
+        damage = raw_damage
+        if target.get('shieldActive'):
+            damage = raw_damage // 2
+            shield_absorbed = raw_damage - damage
+            target['shieldActive'] = False
+        target['hp'] = max(0, target['hp'] - damage)
+        if target['hp'] == 0:
+            target['isAlive'] = False
+        return damage, shield_absorbed
 
     def get_opponent(self, bot_id):
         if self.bot1 and bot_id == self.bot1.get('id'):
@@ -538,6 +560,7 @@ class CombatLoop:
             self.bot2['ap'] = self.bot2['maxAp']
             self.active_bot = self.bot1
 
+        self.active_bot['shieldActive'] = False
         return True
 
     def execute_action(self, bot_id, action):
@@ -557,6 +580,10 @@ class CombatLoop:
 
         if cost is None:
             return {'success': False, 'reason': 'INVALID_ACTION_TYPE'}
+
+        required_class = CLASS_SKILLS.get(action_type)
+        if required_class and bot.get('class') != required_class:
+            return {'success': False, 'reason': 'SKILL_NOT_ALLOWED_FOR_CLASS'}
 
         if action_type == 'PASS':
             bot['ap'] = 0
@@ -623,10 +650,7 @@ class CombatLoop:
                 }
 
             bot['ap'] -= cost
-            damage = bot['damage']
-            opponent['hp'] = max(0, opponent['hp'] - damage)
-            if opponent['hp'] == 0:
-                opponent['isAlive'] = False
+            damage, shield_absorbed = self._apply_damage(opponent, bot['damage'])
 
             game_over = self.check_win_conditions()
             if not game_over and bot['ap'] == 0:
@@ -637,6 +661,119 @@ class CombatLoop:
                 'action': 'ATTACK',
                 'targetId': opponent['id'],
                 'damage': damage,
+                'shieldAbsorbed': shield_absorbed,
+                'targetHp': opponent['hp'],
+                'apRemaining': bot['ap'],
+                'elimination': not opponent['isAlive'],
+            }
+
+        if action_type == 'SHIELD':
+            bot['ap'] -= cost
+            bot['shieldActive'] = True
+
+            if bot['ap'] == 0:
+                self.next_turn()
+
+            return {
+                'success': True,
+                'action': 'SHIELD',
+                'shieldActive': True,
+                'apRemaining': bot['ap'],
+            }
+
+        if action_type == 'CHARGE':
+            raw_dir = action.get('direction')
+            direction = str(raw_dir).upper() if isinstance(raw_dir, str) else ''
+            delta = DIRECTION_DELTAS.get(direction)
+            if not delta:
+                return {'success': False, 'reason': 'INVALID_DIRECTION'}
+
+            steps_moved = 0
+            for _ in range(2):
+                next_pos = {
+                    'x': bot['position']['x'] + delta[0],
+                    'y': bot['position']['y'] + delta[1],
+                }
+                if not self.grid.move_bot(bot['id'], next_pos):
+                    break
+                steps_moved += 1
+
+            opponent = self.get_opponent(bot['id'])
+            can_hit = (
+                opponent is not None
+                and opponent.get('isAlive')
+                and self.grid.get_distance(bot['position'], opponent['position']) == 1
+                and self.grid.has_line_of_sight(bot['position'], opponent['position'])
+            )
+
+            if steps_moved == 0 and not can_hit:
+                return {'success': False, 'reason': 'ILLEGAL_MOVE'}
+
+            bot['direction'] = direction
+            bot['ap'] -= cost
+
+            damage = 0
+            shield_absorbed = 0
+            if can_hit:
+                raw_damage = (bot['damage'] * 7) // 5
+                damage, shield_absorbed = self._apply_damage(opponent, raw_damage)
+
+            game_over = self.check_win_conditions()
+            if not game_over and bot['ap'] == 0:
+                self.next_turn()
+
+            return {
+                'success': True,
+                'action': 'CHARGE',
+                'stepsMoved': steps_moved,
+                'position': dict(bot['position']),
+                'targetId': opponent['id'] if can_hit else None,
+                'damage': damage,
+                'shieldAbsorbed': shield_absorbed,
+                'targetHp': opponent['hp'] if can_hit else None,
+                'apRemaining': bot['ap'],
+                'elimination': not opponent['isAlive'] if can_hit else False,
+            }
+
+        if action_type == 'SNIPE':
+            opponent = self.get_opponent(bot['id'])
+            if not opponent or not opponent['isAlive']:
+                return {'success': False, 'reason': 'NO_TARGET'}
+
+            target_id = action.get('targetId')
+            if target_id and target_id != opponent['id']:
+                return {'success': False, 'reason': 'INVALID_TARGET_ID'}
+
+            effective_range = bot['range'] + 2
+            dist = self.grid.get_distance(bot['position'], opponent['position'])
+            if dist > effective_range:
+                return {
+                    'success': False,
+                    'reason': 'OUT_OF_RANGE',
+                    'distance': dist,
+                    'range': effective_range,
+                }
+
+            if not self.grid.has_line_of_sight(bot['position'], opponent['position']):
+                return {
+                    'success': False,
+                    'reason': 'LINE_OF_SIGHT_BLOCKED',
+                }
+
+            bot['ap'] -= cost
+            raw_damage = (bot['damage'] * 3) // 2
+            damage, shield_absorbed = self._apply_damage(opponent, raw_damage)
+
+            game_over = self.check_win_conditions()
+            if not game_over and bot['ap'] == 0:
+                self.next_turn()
+
+            return {
+                'success': True,
+                'action': 'SNIPE',
+                'targetId': opponent['id'],
+                'damage': damage,
+                'shieldAbsorbed': shield_absorbed,
                 'targetHp': opponent['hp'],
                 'apRemaining': bot['ap'],
                 'elimination': not opponent['isAlive'],
@@ -754,6 +891,7 @@ class MatchLogger:
                     'position': dict(b['position']) if b.get('position') else None,
                     'direction': b.get('direction', 'EAST'),
                     'isAlive': b.get('isAlive', True),
+                    'shieldActive': bool(b.get('shieldActive', False)),
                 }
                 for b in bot_states
             ],
