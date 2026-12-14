@@ -67,4 +67,22 @@ export function authenticateToken(req, res, next) {
   });
 }
 
+export function optionalAuthenticateToken(req, res, next) {
+  const authHeader = req.headers?.['authorization'];
+  const token =
+    authHeader && authHeader.startsWith('Bearer ')
+      ? authHeader.split(' ')[1]
+      : null;
+
+  if (!token) {
+    req.user = null;
+    return next();
+  }
+
+  jwt.verify(token, JWT_SECRET, (err, decoded) => {
+    req.user = err ? null : decoded;
+    return next();
+  });
+}
+
 export { JWT_SECRET };
