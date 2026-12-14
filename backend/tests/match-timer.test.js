@@ -92,6 +92,17 @@ function waitForEvent(client, eventName, predicate = null, timeoutMs = 2000) {
   });
 }
 
+async function waitUntil(predicate, timeoutMs = 2000, stepMs = 10) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, stepMs));
+  }
+  throw new Error('Timeout en attendant la condition de test');
+}
+
 describe('Sprint 8 - Issue #48 : Horloge serveur temps réel', () => {
   describe('resolveMatchTimerConfig & getDurationForPhase', () => {
     it('charge les valeurs par défaut, priorise .env.dist, accepte les fallbacks v1-contracts.md et ignore les valeurs invalides', () => {
@@ -187,7 +198,8 @@ describe('Sprint 8 - Issue #48 : Horloge serveur temps réel', () => {
       const manager = createMatchTimerManager({
         io: fakeIo,
         matchSocketHandler: fakeMatchHandler,
-        config: { tickIntervalMs: 25 },
+        now: () => 100000,
+        config: { tickIntervalMs: 30 },
       });
 
       try {
@@ -213,7 +225,9 @@ describe('Sprint 8 - Issue #48 : Horloge serveur temps réel', () => {
         assert.equal(emitted[0].payload.totalSeconds, 3);
         assert.ok(!Number.isNaN(Date.parse(emitted[0].payload.serverTime)));
 
-        await new Promise((resolve) => setTimeout(resolve, 140));
+        await waitUntil(
+          () => expired.length === 1 && !manager.hasActiveTimer(101)
+        );
 
         assert.deepEqual(
           emitted.map((e) => e.payload.remainingSeconds),
@@ -313,7 +327,7 @@ describe('Sprint 8 - Issue #48 : Horloge serveur temps réel', () => {
 
       const manager = createMatchTimerManager({
         io: fakeIo,
-        config: { tickIntervalMs: 25 },
+        config: { tickIntervalMs: 30 },
       });
 
       try {
@@ -352,7 +366,9 @@ describe('Sprint 8 - Issue #48 : Horloge serveur temps réel', () => {
         assert.equal(manager.stopTimer(301), false);
         assert.equal(manager.hasActiveTimer(301), false);
 
-        await new Promise((resolve) => setTimeout(resolve, 90));
+        await waitUntil(
+          () => expired.length === 1 && !manager.hasActiveTimer(302)
+        );
 
         assert.deepEqual(expired, ['302']);
         assert.equal(manager.hasActiveTimer(302), false);
@@ -397,7 +413,8 @@ describe('Sprint 8 - Issue #48 : Horloge serveur temps réel', () => {
       timerManager = createMatchTimerManager({
         io,
         matchSocketHandler: handler,
-        config: { tickIntervalMs: 30 },
+        now: () => 100000,
+        config: { tickIntervalMs: 40 },
       });
 
       const clients = [];
@@ -444,18 +461,34 @@ describe('Sprint 8 - Issue #48 : Horloge serveur temps réel', () => {
           map: { width: 10, height: 6, obstacles: [] },
         });
 
+        const firstTickP = waitForEvent(
+          c1,
+          'timer:tick',
+          (t) => t.remainingSeconds === 3
+        );
+        const zeroTickP = waitForEvent(
+          c1,
+          'timer:tick',
+          (t) => t.remainingSeconds === 0
+        );
+        const zeroTickC2P = waitForEvent(
+          c2,
+          'timer:tick',
+          (t) => t.remainingSeconds === 0
+        );
+
         c1.emit('match:ready', { matchId: 888 });
         c2.emit('match:ready', { matchId: 888 });
 
         // Dès le premier tick, vérifie que match:reconnect expose phaseEndsAt
-        await waitForEvent(c1, 'timer:tick', (t) => t.remainingSeconds === 3);
+        await firstTickP;
         const reconStateP = waitForEvent(c1, 'match:state');
         c1.emit('match:reconnect', { matchId: 888 });
         const reconState = await reconStateP;
         assert.ok(reconState.phaseEndsAt);
 
-        await waitForEvent(c1, 'timer:tick', (t) => t.remainingSeconds === 0);
-        await new Promise((resolve) => setTimeout(resolve, 35));
+        await Promise.all([zeroTickP, zeroTickC2P]);
+        await waitUntil(() => expiredEvents.length === 1);
 
         assert.deepEqual(
           c1Ticks.map((t) => t.remainingSeconds),

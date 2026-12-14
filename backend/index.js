@@ -25,7 +25,6 @@ import {
   TIMER_PHASES,
   createMatchTimerManager,
 } from './services/matchTimer.js';
-import { TIMER_PHASES, createMatchTimerManager } from './services/matchTimer.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
