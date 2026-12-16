@@ -131,7 +131,19 @@ export const BOT_API_REFERENCE = [
         name: 'scan',
         signature: 'game.scan()',
         description:
-          "Vue d'ensemble : roundNumber, self, enemies et grid (width, height, obstacles, bots).",
+          "Vue d'ensemble : roundNumber, self, enemies, grid (width, height, obstacles, bots), safeZone et suddenDeathActive.",
+      },
+      {
+        name: 'sudden_death_active',
+        signature: 'game.sudden_death_active',
+        description:
+          'True une fois la mort subite déclenchée : les obstacles disparaissent et la zone sûre rétrécit.',
+      },
+      {
+        name: 'safe_zone',
+        signature: 'game.safe_zone',
+        description:
+          'Zone sûre {minX, maxX, minY, maxY} pendant la mort subite (None sinon) : hors de cette zone, le bot perd des PV à chaque round.',
       },
     ],
   },
@@ -164,6 +176,29 @@ export const BOT_API_REFERENCE = [
         name: 'pass_turn',
         signature: 'game.pass_turn()',
         description: 'Alias de game.wait().',
+      },
+    ],
+  },
+  {
+    title: 'Compétences de classe',
+    entries: [
+      {
+        name: 'charge',
+        signature: "game.charge('UP' | 'DOWN' | 'LEFT' | 'RIGHT')",
+        description:
+          "Guerrier uniquement. Fonce jusqu'à 2 cases ; si l'ennemi devient adjacent et visible, inflige 140 % des dégâts. Coût : 3 PA.",
+      },
+      {
+        name: 'shield',
+        signature: 'game.shield()',
+        description:
+          "Tank uniquement. Divise par deux les dégâts de la prochaine attaque reçue, jusqu'à votre prochain tour. Coût : 2 PA.",
+      },
+      {
+        name: 'snipe',
+        signature: 'game.snipe(cible)',
+        description:
+          'Sniper uniquement. Tir à portée + 2 cases, en ligne de vue, infligeant 150 % des dégâts. Coût : 3 PA.',
       },
     ],
   },
