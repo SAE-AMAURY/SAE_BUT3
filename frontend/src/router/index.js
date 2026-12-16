@@ -29,6 +29,15 @@ const routes = [
   },
 ];
 
+// Démo du minuteur (#50) : uniquement en dev, absente du build de production.
+if (import.meta.env.DEV) {
+  routes.push({
+    path: '/dev/minuteur',
+    name: 'DevTimer',
+    component: () => import('../views/dev/TimerDemoView.vue'),
+  });
+}
+
 const router = createRouter({
   history: createWebHistory(),
   routes,
