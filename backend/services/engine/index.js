@@ -1,7 +1,28 @@
 import { Grid } from './Grid.js';
-import { CombatLoop, DEFAULT_CLASSES, ACTION_COSTS } from './CombatLoop.js';
+import {
+  CombatLoop,
+  DEFAULT_CLASSES,
+  ACTION_COSTS,
+  CLASS_SKILLS,
+} from './CombatLoop.js';
 import { MatchLogger } from './MatchLogger.js';
 import { getLineOfSightTrace, hasLineOfSight } from './lineOfSight.js';
+import {
+  DEFAULT_MAP_DIMENSIONS,
+  MAP_PRESETS,
+  getDefaultSpawns,
+  getSymmetricPoint,
+  hasValidPath,
+  isSymmetricMap,
+  validateTacticalMap,
+  generateSymmetricMap,
+} from './mapGenerator.js';
+import {
+  DEFAULT_SUDDEN_DEATH_CONFIG,
+  normalizeSuddenDeathConfig,
+  computeSafeZone,
+  isWithinSafeZone,
+} from './suddenDeath.js';
 
 export {
   Grid,
@@ -9,8 +30,21 @@ export {
   MatchLogger,
   DEFAULT_CLASSES,
   ACTION_COSTS,
+  CLASS_SKILLS,
   getLineOfSightTrace,
   hasLineOfSight,
+  DEFAULT_MAP_DIMENSIONS,
+  MAP_PRESETS,
+  getDefaultSpawns,
+  getSymmetricPoint,
+  hasValidPath,
+  isSymmetricMap,
+  validateTacticalMap,
+  generateSymmetricMap,
+  DEFAULT_SUDDEN_DEATH_CONFIG,
+  normalizeSuddenDeathConfig,
+  computeSafeZone,
+  isWithinSafeZone,
 };
 
 /**
@@ -33,11 +67,19 @@ export function simulateMatch({
   gridOptions = { width: 10, height: 6 },
   matchId = null,
   maxRounds = 50,
+  suddenDeath = undefined,
   decisionFn1 = null,
   decisionFn2 = null,
 } = {}) {
+  const suddenDeathConfig = normalizeSuddenDeathConfig(suddenDeath);
   const grid = new Grid(gridOptions);
-  const combat = new CombatLoop({ grid, bot1, bot2, maxRounds });
+  const combat = new CombatLoop({
+    grid,
+    bot1,
+    bot2,
+    maxRounds,
+    suddenDeath: suddenDeathConfig,
+  });
   combat.initCombat();
 
   const logger = new MatchLogger({ matchId });
@@ -46,6 +88,7 @@ export function simulateMatch({
     grid,
     bots: [bot1, bot2],
     maxRounds,
+    suddenDeath: suddenDeathConfig,
   });
 
   const getBotStates = () => [
@@ -56,6 +99,7 @@ export function simulateMatch({
       position: { ...bot1.position },
       direction: bot1.direction,
       isAlive: bot1.isAlive,
+      shieldActive: Boolean(bot1.shieldActive),
     },
     {
       id: bot2.id,
@@ -64,12 +108,24 @@ export function simulateMatch({
       position: { ...bot2.position },
       direction: bot2.direction,
       isAlive: bot2.isAlive,
+      shieldActive: Boolean(bot2.shieldActive),
     },
   ];
+
+  let lastLoggedEnvRound = 0;
 
   while (!combat.isGameOver() && combat.roundNumber <= maxRounds) {
     const roundNumber = combat.roundNumber;
     logger.startRound(roundNumber);
+
+    if (roundNumber !== lastLoggedEnvRound) {
+      lastLoggedEnvRound = roundNumber;
+      const envResult = combat.applyRoundEnvironment();
+      logger.logRoundEnvironment(roundNumber, envResult);
+      if (combat.isGameOver()) {
+        break;
+      }
+    }
 
     const activeBot = combat.getActiveBot();
     const isBot1 = activeBot.id === bot1.id;
@@ -83,6 +139,10 @@ export function simulateMatch({
           opponent: { ...combat.getOpponent(activeBot.id) },
           grid: grid.getSnapshot(),
           roundNumber,
+          safeZone: { ...combat.safeZone },
+          suddenDeathActive:
+            suddenDeathConfig.enabled &&
+            roundNumber >= suddenDeathConfig.startRound,
         }) || { type: 'PASS' };
       } catch {
         action = { type: 'PASS' };
@@ -91,13 +151,14 @@ export function simulateMatch({
 
     const previousPos = activeBot.position ? { ...activeBot.position } : null;
     const opponent = combat.getOpponent(activeBot.id);
-    const opponentHpBefore = opponent ? opponent.hp : 0;
+    const actionType =
+      typeof action?.type === 'string' ? action.type.toUpperCase() : 'PASS';
 
     const result = combat.executeAction(activeBot.id, action);
     const events = [];
 
     if (result.success) {
-      if (action.type === 'MOVE') {
+      if (actionType === 'MOVE') {
         events.push({
           type: 'BOT_MOVED',
           botId: activeBot.id,
@@ -105,12 +166,13 @@ export function simulateMatch({
           to: { ...activeBot.position },
           direction: activeBot.direction,
         });
-      } else if (action.type === 'ATTACK') {
+      } else if (actionType === 'ATTACK') {
         events.push({
           type: 'ATTACK_RESOLVED',
           attackerId: activeBot.id,
           targetId: opponent?.id,
           damage: result.damage,
+          shieldAbsorbed: result.shieldAbsorbed ?? 0,
           remainingHp: opponent?.hp,
         });
         if (result.elimination) {
@@ -120,22 +182,78 @@ export function simulateMatch({
             eliminatedBy: activeBot.id,
           });
         }
-      } else if (action.type === 'PASS') {
+      } else if (actionType === 'CHARGE') {
+        if (result.stepsMoved > 0) {
+          events.push({
+            type: 'BOT_MOVED',
+            botId: activeBot.id,
+            from: previousPos,
+            to: { ...activeBot.position },
+            direction: activeBot.direction,
+          });
+        }
+        events.push({
+          type: 'SKILL_USED',
+          skill: 'charge',
+          botId: activeBot.id,
+          targetId: result.targetId ?? null,
+          damage: result.damage ?? 0,
+          shieldAbsorbed: result.shieldAbsorbed ?? 0,
+        });
+        if (result.elimination) {
+          events.push({
+            type: 'BOT_ELIMINATED',
+            botId: opponent?.id,
+            eliminatedBy: activeBot.id,
+          });
+        }
+      } else if (actionType === 'SHIELD') {
+        events.push({
+          type: 'SKILL_USED',
+          skill: 'shield',
+          botId: activeBot.id,
+          targetId: null,
+          damage: 0,
+          shieldAbsorbed: 0,
+        });
+      } else if (actionType === 'SNIPE') {
+        events.push({
+          type: 'SKILL_USED',
+          skill: 'snipe',
+          botId: activeBot.id,
+          targetId: opponent?.id ?? null,
+          damage: result.damage,
+          shieldAbsorbed: result.shieldAbsorbed ?? 0,
+        });
+        if (result.elimination) {
+          events.push({
+            type: 'BOT_ELIMINATED',
+            botId: opponent?.id,
+            eliminatedBy: activeBot.id,
+          });
+        }
+      } else if (actionType === 'PASS') {
         events.push({
           type: 'TURN_PASSED',
           botId: activeBot.id,
         });
       }
-    } else if (
-      action.type === 'ATTACK' &&
-      result.reason === 'LINE_OF_SIGHT_BLOCKED'
-    ) {
-      events.push({
-        type: 'ATTACK_BLOCKED',
-        attackerId: activeBot.id,
-        targetId: opponent?.id,
-        reason: 'LINE_OF_SIGHT_BLOCKED',
-      });
+    } else {
+      if (
+        (actionType === 'ATTACK' || actionType === 'SNIPE') &&
+        result.reason === 'LINE_OF_SIGHT_BLOCKED'
+      ) {
+        events.push({
+          type: 'ATTACK_BLOCKED',
+          attackerId: activeBot.id,
+          targetId: opponent?.id,
+          reason: 'LINE_OF_SIGHT_BLOCKED',
+        });
+      }
+      if (!combat.isGameOver()) {
+        activeBot.ap = 0;
+        combat.nextTurn();
+      }
     }
 
     logger.logTurn({

@@ -1,3 +1,4 @@
+import http from 'node:http';
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
@@ -9,8 +10,27 @@ import authRouter from './routes/auth.js';
 import arenaRouter, { classesRouter } from './routes/arena.js';
 import scriptsRouter from './routes/scripts.js';
 import simulationRouter from './routes/simulation.js';
+import leaderboardRouter from './routes/leaderboard.js';
+import metaRouter from './routes/meta.js';
 import { createCorsOptions } from './middleware/corsConfig.js';
 import { createDefaultRateLimiters } from './middleware/rateLimit.js';
+import { createSocketServer } from './services/socketServer.js';
+import { createSocketRegistry } from './services/socketRegistry.js';
+import {
+  createMatchmakingQueue,
+  createMatchmakingQueueController,
+} from './services/matchmakingQueue.js';
+import { createMatchRepository } from './services/matchRepository.js';
+import { createMatchmakingService } from './services/matchmakingService.js';
+import { createMatchSocketHandler } from './services/matchSocketHandler.js';
+import {
+  TIMER_PHASES,
+  createMatchTimerManager,
+} from './services/matchTimer.js';
+import { createMatchSubmissionHandler } from './services/matchSubmissionHandler.js';
+import { createMatchOrchestrator } from './services/matchOrchestrator.js';
+import { createEloPersistenceService } from './services/eloPersistenceService.js';
+import { createMissionService } from './services/missionService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -108,6 +128,9 @@ app.use('/scripts', apiLimiter, scriptsRouter);
 app.use('/api/scripts', apiLimiter, scriptsRouter);
 app.use('/simulate', simulateLimiter, simulationRouter);
 app.use('/api/simulate', simulateLimiter, simulationRouter);
+app.use('/leaderboard', apiLimiter, leaderboardRouter);
+app.use('/api/leaderboard', apiLimiter, leaderboardRouter);
+app.use('/api', apiLimiter, metaRouter);
 app.use('/api', apiLimiter, arenaRouter);
 
 // Gestion propre des erreurs de parsing JSON ou de taille excessive
@@ -122,10 +145,151 @@ app.use((err, req, res, next) => {
 });
 
 let server = null;
+let io = null;
+let socketRegistry = null;
+let matchmakingQueue = null;
+let matchmakingService = null;
+let matchSocketHandler = null;
+let matchTimerManager = null;
+let matchSubmissionHandler = null;
+let matchOrchestrator = null;
+let eloPersistenceService = null;
+let missionService = null;
+
 if (process.env.NODE_ENV !== 'test') {
-  server = app.listen(PORT, () => {
+  server = http.createServer(app);
+  socketRegistry = createSocketRegistry();
+  matchmakingQueue = createMatchmakingQueue();
+  const matchRepository = createMatchRepository();
+  let queueController = null;
+
+  const socketSetup = createSocketServer(server, {
+    registry: socketRegistry,
+    onConnection(socket, user) {
+      queueController?.attachSocket(socket, user);
+      matchSocketHandler?.attachSocket(socket, user);
+      matchSubmissionHandler?.attachSocket(socket, user);
+    },
+    onDisconnect(socket, user) {
+      queueController?.handleDisconnect(socket, user);
+      matchSubmissionHandler?.handleDisconnect(socket, user);
+    },
+  });
+  io = socketSetup.io;
+  matchSocketHandler = createMatchSocketHandler({
+    io,
+    registry: socketRegistry,
+    onBothPlayersReady(session) {
+      matchOrchestrator?.startMatch(session.matchId);
+    },
+    onPlayerReconnected(session, playerId) {
+      matchSubmissionHandler?.handlePlayerReconnected(
+        session.matchId,
+        playerId
+      );
+    },
+  });
+  matchTimerManager = createMatchTimerManager({
+    io,
+    matchSocketHandler,
+  });
+  matchSubmissionHandler = createMatchSubmissionHandler({
+    matchSocketHandler,
+    matchTimerManager,
+    registry: socketRegistry,
+    onBothPlayersLocked(evt) {
+      matchOrchestrator?.handleRoundLocked(evt);
+    },
+    onPlayerForfeit(evt) {
+      matchOrchestrator?.handleForfeit(evt);
+    },
+  });
+  eloPersistenceService = createEloPersistenceService({ dbPool: pool });
+  missionService = createMissionService({ db: pool });
+  matchOrchestrator = createMatchOrchestrator({
+    io,
+    matchSocketHandler,
+    matchTimerManager,
+    matchSubmissionHandler,
+    matchRepository,
+    async onMatchFinalize({ matchId, winnerId, scores, session }) {
+      const eloRes = await eloPersistenceService.persistMatchResult({
+        matchId,
+        winnerId,
+        scores,
+      });
+
+      let missionsUpdated = [];
+      let unlockedClasses = [];
+      if (!eloRes.alreadyFinalized) {
+        try {
+          const missionRes = await missionService.processMatchMissions({
+            matchId,
+            winnerId,
+            player1Id: session.player1.playerId,
+            player2Id: session.player2.playerId,
+            p1ClassId: session.player1.classId,
+            p2ClassId: session.player2.classId,
+          });
+          missionsUpdated = missionRes.missionsUpdated;
+          unlockedClasses = missionRes.unlockedClasses;
+        } catch (err) {
+          console.error('Erreur mise à jour missions post-match:', err);
+        }
+      }
+
+      return {
+        elo: eloRes.elo,
+        missionsUpdated,
+        unlockedClasses,
+        persisted: true,
+      };
+    },
+  });
+  queueController = createMatchmakingQueueController({
+    io,
+    registry: socketRegistry,
+    queue: matchmakingQueue,
+    isPlayerInActiveMatch: (playerId) =>
+      matchSocketHandler?.isPlayerInActiveMatch(playerId) ?? false,
+    onQueueJoined() {
+      matchmakingService?.tryPair();
+    },
+  });
+  matchmakingService = createMatchmakingService({
+    queue: matchmakingQueue,
+    matchRepository,
+    queueController,
+    registry: socketRegistry,
+    onMatchCreated(event) {
+      matchSocketHandler?.registerMatch(event);
+    },
+  });
+  matchmakingService.start();
+
+  server.on('close', () => {
+    matchmakingService?.stop();
+    matchSubmissionHandler?.cleanup();
+    matchTimerManager?.stopAll();
+    matchSocketHandler?.cleanup();
+  });
+
+  server.listen(PORT, () => {
     console.log(`Backend opérationnel sur http://localhost:${PORT}`);
   });
 }
 
-export { app, server };
+export {
+  app,
+  server,
+  io,
+  socketRegistry,
+  matchmakingQueue,
+  matchmakingService,
+  matchSocketHandler,
+  matchTimerManager,
+  matchSubmissionHandler,
+  matchOrchestrator,
+  eloPersistenceService,
+  missionService,
+};

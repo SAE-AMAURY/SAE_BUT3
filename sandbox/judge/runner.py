@@ -3,7 +3,7 @@
 import io
 import sys
 
-from .engine import CombatLoop, Grid, MatchLogger
+from .engine import CombatLoop, Grid, MatchLogger, normalize_sudden_death_config
 
 SAFE_BUILTINS = {
     'abs': abs,
@@ -73,6 +73,7 @@ def _build_bot_view(bot):
         position=dict(pos) if pos else None,
         direction=bot.get('direction', 'EAST'),
         isAlive=bot.get('isAlive', True),
+        shieldActive=bool(bot.get('shieldActive', False)),
         **{'class': bot.get('class')},
     )
 
@@ -91,11 +92,21 @@ def _extract_position(target):
 class GameContext:
     """API exposée à la fonction joueur def on_tick(game)."""
 
-    def __init__(self, self_bot, opponent_bot, grid, round_number):
+    def __init__(
+        self,
+        self_bot,
+        opponent_bot,
+        grid,
+        round_number,
+        safe_zone=None,
+        sudden_death_active=False,
+    ):
         self._raw_self = self_bot
         self._raw_opponent = opponent_bot
         self._grid = grid
         self.round_number = round_number
+        self.safe_zone = dict(safe_zone) if safe_zone else None
+        self.sudden_death_active = bool(sudden_death_active)
         self.self = _build_bot_view(self_bot)
         self.me = self.self
         self._queued_action = None
@@ -126,6 +137,8 @@ class GameContext:
             'self': self.self,
             'enemies': enemies,
             'grid': self._grid.get_snapshot(),
+            'safeZone': dict(self.safe_zone) if self.safe_zone else None,
+            'suddenDeathActive': self.sudden_death_active,
         }
 
     def move(self, direction):
@@ -180,6 +193,23 @@ class GameContext:
     def pass_turn(self):
         return self.wait()
 
+    def charge(self, direction):
+        action = {'type': 'CHARGE', 'direction': str(direction).upper()}
+        self._queued_action = action
+        return action
+
+    def shield(self):
+        action = {'type': 'SHIELD'}
+        self._queued_action = action
+        return action
+
+    def snipe(self, target=None):
+        action = {'type': 'SNIPE'}
+        if isinstance(target, dict) and target.get('id'):
+            action['targetId'] = target['id']
+        self._queued_action = action
+        return action
+
 
 def compile_bot_script(code):
     """Compile un script joueur et retourne (on_tick_fn, compile_error)."""
@@ -214,6 +244,7 @@ def _bot_states_snapshot(bot1, bot2):
             'position': dict(b['position']) if b.get('position') else None,
             'direction': b.get('direction', 'EAST'),
             'isAlive': b.get('isAlive', True),
+            'shieldActive': bool(b.get('shieldActive', False)),
         }
         for b in (bot1, bot2)
     ]
@@ -247,19 +278,41 @@ def run_match(payload):
 
     max_rounds = payload.get('maxRounds') or 50
     match_id = payload.get('matchId')
+    sudden_death_config = normalize_sudden_death_config(payload.get('suddenDeath'))
 
-    combat = CombatLoop(grid=grid, bot1=bot1, bot2=bot2, max_rounds=max_rounds)
+    combat = CombatLoop(
+        grid=grid,
+        bot1=bot1,
+        bot2=bot2,
+        max_rounds=max_rounds,
+        sudden_death=sudden_death_config,
+    )
     combat.init_combat()
 
     logger = MatchLogger(match_id=match_id)
-    logger.start_match(match_id=match_id, grid=grid, bots=[bot1, bot2], max_rounds=max_rounds)
+    logger.start_match(
+        match_id=match_id,
+        grid=grid,
+        bots=[bot1, bot2],
+        max_rounds=max_rounds,
+        sudden_death=sudden_death_config,
+    )
 
     fn1, err1 = compile_bot_script(payload.get('code1', ''))
     fn2, err2 = compile_bot_script(payload.get('code2', ''))
 
+    last_logged_env_round = 0
+
     while not combat.is_game_over() and combat.round_number <= max_rounds:
         round_number = combat.round_number
         logger.start_round(round_number)
+
+        if round_number != last_logged_env_round:
+            last_logged_env_round = round_number
+            env_result = combat.apply_round_environment()
+            logger.log_round_environment(round_number, env_result)
+            if combat.is_game_over():
+                break
 
         active_bot = combat.active_bot
         is_bot1 = active_bot['id'] == bot1['id']
@@ -271,7 +324,17 @@ def run_match(payload):
         action = {'type': 'PASS'}
 
         if callable(decision_fn):
-            ctx = GameContext(active_bot, opponent, grid, round_number)
+            ctx = GameContext(
+                active_bot,
+                opponent,
+                grid,
+                round_number,
+                safe_zone=combat.safe_zone,
+                sudden_death_active=(
+                    sudden_death_config['enabled']
+                    and round_number >= sudden_death_config['startRound']
+                ),
+            )
             captured_out = io.StringIO()
             old_stdout = sys.stdout
             try:
@@ -308,7 +371,67 @@ def run_match(payload):
                         'attackerId': active_bot['id'],
                         'targetId': opponent['id'] if opponent else None,
                         'damage': result.get('damage'),
+                        'shieldAbsorbed': result.get('shieldAbsorbed', 0),
                         'remainingHp': opponent['hp'] if opponent else None,
+                    }
+                )
+                if result.get('elimination'):
+                    events.append(
+                        {
+                            'type': 'BOT_ELIMINATED',
+                            'botId': opponent['id'] if opponent else None,
+                            'eliminatedBy': active_bot['id'],
+                        }
+                    )
+            elif action['type'] == 'CHARGE':
+                if result.get('stepsMoved', 0) > 0:
+                    events.append(
+                        {
+                            'type': 'BOT_MOVED',
+                            'botId': active_bot['id'],
+                            'from': previous_pos,
+                            'to': dict(active_bot['position']),
+                            'direction': active_bot['direction'],
+                        }
+                    )
+                events.append(
+                    {
+                        'type': 'SKILL_USED',
+                        'skill': 'charge',
+                        'botId': active_bot['id'],
+                        'targetId': result.get('targetId'),
+                        'damage': result.get('damage', 0),
+                        'shieldAbsorbed': result.get('shieldAbsorbed', 0),
+                    }
+                )
+                if result.get('elimination'):
+                    events.append(
+                        {
+                            'type': 'BOT_ELIMINATED',
+                            'botId': opponent['id'] if opponent else None,
+                            'eliminatedBy': active_bot['id'],
+                        }
+                    )
+            elif action['type'] == 'SHIELD':
+                events.append(
+                    {
+                        'type': 'SKILL_USED',
+                        'skill': 'shield',
+                        'botId': active_bot['id'],
+                        'targetId': None,
+                        'damage': 0,
+                        'shieldAbsorbed': 0,
+                    }
+                )
+            elif action['type'] == 'SNIPE':
+                events.append(
+                    {
+                        'type': 'SKILL_USED',
+                        'skill': 'snipe',
+                        'botId': active_bot['id'],
+                        'targetId': opponent['id'] if opponent else None,
+                        'damage': result.get('damage'),
+                        'shieldAbsorbed': result.get('shieldAbsorbed', 0),
                     }
                 )
                 if result.get('elimination'):

@@ -75,10 +75,11 @@ CREATE TABLE IF NOT EXISTS mission_progression (
     description TEXT NOT NULL,
     required_wins INT NOT NULL,
     conditional_class_id INT REFERENCES class(class_id) ON DELETE SET NULL,
-    CONSTRAINT uq_mission_description UNIQUE (description)
+    CONSTRAINT uq_mission_description UNIQUE (description),
+    CONSTRAINT chk_mission_required_wins_positive CHECK (required_wins > 0)
 );
 
--- 3b. Évolution idempotente de la table MISSION_PROGRESSION (Issue #102)
+-- 3b. Évolution idempotente de la table MISSION_PROGRESSION (Issues #60 & #102)
 DO $$
 BEGIN
     DELETE FROM mission_progression mp
@@ -91,6 +92,13 @@ BEGIN
     ) THEN
         ALTER TABLE mission_progression
         ADD CONSTRAINT uq_mission_description UNIQUE (description);
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'chk_mission_required_wins_positive'
+    ) THEN
+        ALTER TABLE mission_progression
+        ADD CONSTRAINT chk_mission_required_wins_positive CHECK (required_wins > 0);
     END IF;
 END $$;
 
@@ -114,6 +122,20 @@ CREATE TABLE IF NOT EXISTS player_unlock (
     PRIMARY KEY (player_id, unlocked_class_id)
 );
 
+-- 5b. Table: PLAYER_MISSION_PROGRESS (Suivi de progression des missions par joueur - Issue #60)
+CREATE TABLE IF NOT EXISTS player_mission_progress (
+    player_id INT NOT NULL REFERENCES "user"(player_id) ON DELETE CASCADE,
+    mission_id INT NOT NULL REFERENCES mission_progression(mission_id) ON DELETE CASCADE,
+    current_wins INT NOT NULL DEFAULT 0,
+    completed BOOLEAN NOT NULL DEFAULT FALSE,
+    completed_at TIMESTAMP,
+    PRIMARY KEY (player_id, mission_id),
+    CONSTRAINT chk_player_mission_wins_non_negative CHECK (current_wins >= 0)
+);
+
+CREATE INDEX IF NOT EXISTS idx_player_mission_progress_mission_id
+    ON player_mission_progress (mission_id);
+
 -- 6. Table: MATCH
 CREATE TABLE IF NOT EXISTS match (
     match_id SERIAL PRIMARY KEY,
@@ -121,8 +143,74 @@ CREATE TABLE IF NOT EXISTS match (
     player_2_id INT NOT NULL REFERENCES "user"(player_id) ON DELETE CASCADE,
     score_p1 INT NOT NULL DEFAULT 0,
     score_p2 INT NOT NULL DEFAULT 0,
-    match_date TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    status VARCHAR(20) NOT NULL DEFAULT 'FINISHED',
+    current_round INT NOT NULL DEFAULT 1,
+    winner_id INT REFERENCES "user"(player_id) ON DELETE SET NULL,
+    p1_class_id INT REFERENCES class(class_id) ON DELETE SET NULL,
+    p2_class_id INT REFERENCES class(class_id) ON DELETE SET NULL,
+    p1_elo_before INT,
+    p2_elo_before INT,
+    p1_elo_delta INT NOT NULL DEFAULT 0,
+    p2_elo_delta INT NOT NULL DEFAULT 0,
+    map_config JSONB NOT NULL DEFAULT '{}'::jsonb,
+    match_date TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    finished_at TIMESTAMP,
+    CONSTRAINT chk_match_status CHECK (
+        status IN ('CODING', 'SIMULATING', 'INTERMISSION', 'FINISHED', 'CANCELLED')
+    ),
+    CONSTRAINT chk_match_current_round CHECK (current_round BETWEEN 1 AND 3)
 );
+
+-- 6b. Évolution idempotente de la table MATCH (Issue #51)
+DO $$
+BEGIN
+    ALTER TABLE match ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'FINISHED';
+    ALTER TABLE match ADD COLUMN IF NOT EXISTS current_round INT NOT NULL DEFAULT 1;
+    ALTER TABLE match ADD COLUMN IF NOT EXISTS winner_id INT REFERENCES "user"(player_id) ON DELETE SET NULL;
+    ALTER TABLE match ADD COLUMN IF NOT EXISTS p1_class_id INT REFERENCES class(class_id) ON DELETE SET NULL;
+    ALTER TABLE match ADD COLUMN IF NOT EXISTS p2_class_id INT REFERENCES class(class_id) ON DELETE SET NULL;
+    ALTER TABLE match ADD COLUMN IF NOT EXISTS p1_elo_before INT;
+    ALTER TABLE match ADD COLUMN IF NOT EXISTS p2_elo_before INT;
+    ALTER TABLE match ADD COLUMN IF NOT EXISTS p1_elo_delta INT NOT NULL DEFAULT 0;
+    ALTER TABLE match ADD COLUMN IF NOT EXISTS p2_elo_delta INT NOT NULL DEFAULT 0;
+    ALTER TABLE match ADD COLUMN IF NOT EXISTS map_config JSONB NOT NULL DEFAULT '{}'::jsonb;
+    ALTER TABLE match ADD COLUMN IF NOT EXISTS finished_at TIMESTAMP;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'chk_match_status'
+    ) THEN
+        ALTER TABLE match
+        ADD CONSTRAINT chk_match_status
+        CHECK (status IN ('CODING', 'SIMULATING', 'INTERMISSION', 'FINISHED', 'CANCELLED'));
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'chk_match_current_round'
+    ) THEN
+        ALTER TABLE match
+        ADD CONSTRAINT chk_match_current_round
+        CHECK (current_round BETWEEN 1 AND 3);
+    END IF;
+END $$;
+
+-- 6c. Table: MATCH_ROUND (Manches et replays JSONB - Issue #51)
+CREATE TABLE IF NOT EXISTS match_round (
+    round_id SERIAL PRIMARY KEY,
+    match_id INT NOT NULL REFERENCES match(match_id) ON DELETE CASCADE,
+    round_number INT NOT NULL,
+    winner_id INT REFERENCES "user"(player_id) ON DELETE SET NULL,
+    finish_reason VARCHAR(50) NOT NULL,
+    p1_code TEXT NOT NULL,
+    p2_code TEXT NOT NULL,
+    obstacles JSONB NOT NULL DEFAULT '[]'::jsonb,
+    replay_log JSONB NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_match_round_number CHECK (round_number BETWEEN 1 AND 3),
+    CONSTRAINT uq_match_round UNIQUE (match_id, round_number)
+);
+
+CREATE INDEX IF NOT EXISTS idx_match_status ON match (status);
+CREATE INDEX IF NOT EXISTS idx_match_round_match_id ON match_round (match_id);
 
 -- 7. Table: SCRIPT
 CREATE TABLE IF NOT EXISTS script (
@@ -203,6 +291,21 @@ INSERT INTO mission_progression (description, required_wins, conditional_class_i
 ('Remporter 3 victoires en duel', 3, NULL),
 ('Remporter 5 victoires avec la classe Guerrier', 5, (SELECT class_id FROM class WHERE name = 'Guerrier'))
 ON CONFLICT (description) DO NOTHING;
+
+-- Verrouillage des classes débloquables via mission (Issue #60)
+UPDATE class
+SET required_mission_id = (
+    SELECT mission_id FROM mission_progression WHERE description = 'Remporter 3 victoires en duel'
+)
+WHERE name = 'Tank'
+  AND required_mission_id IS NULL;
+
+UPDATE class
+SET required_mission_id = (
+    SELECT mission_id FROM mission_progression WHERE description = 'Remporter 5 victoires avec la classe Guerrier'
+)
+WHERE name = 'Sniper'
+  AND required_mission_id IS NULL;
 
 -- Utilisateur de test initial (Mot de passe: password123, hash bcrypt)
 INSERT INTO "user" (username, email, password, elo_rank) VALUES

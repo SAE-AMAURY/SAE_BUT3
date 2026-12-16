@@ -22,7 +22,25 @@ erDiagram
         int match_id PK
         int score_p1
         int score_p2
+        string status
+        int current_round
+        int p1_elo_before
+        int p2_elo_before
+        int p1_elo_delta
+        int p2_elo_delta
+        jsonb map_config
         timestamp match_date
+        timestamp finished_at
+    }
+    MATCH_ROUND {
+        int round_id PK
+        int round_number
+        string finish_reason
+        text p1_code
+        text p2_code
+        jsonb obstacles
+        jsonb replay_log
+        timestamp created_at
     }
     GAME_CLASS {
         int class_id PK
@@ -49,7 +67,13 @@ erDiagram
     %% Relationships
     USER ||--o{ MATCH : "Plays as P1"
     USER ||--o{ MATCH : "Plays as P2"
+    USER |o--o{ MATCH : "Wins"
+    MATCH ||--o{ MATCH_ROUND : "Has rounds"
+    USER |o--o{ MATCH_ROUND : "Wins round"
+    GAME_CLASS |o--o{ MATCH : "P1 plays with"
+    GAME_CLASS |o--o{ MATCH : "P2 plays with"
     USER }o--o{ GAME_CLASS : "Unlocks (unlock_date)"
+    USER }o--o{ MISSION_PROGRESSION : "Tracks (current_wins, completed, completed_at)"
     USER ||--o{ SCRIPT : "Authors"
     MATCH ||--|{ SCRIPT : "Consists of"
     GAME_CLASS ||--o{ SCRIPT : "Is selected for"
@@ -86,8 +110,8 @@ Le schéma relationnel traduit les entités et relations ci-dessus dans PostgreS
 
 3. **MISSION_PROGRESSION** (
    <u>mission_id</u> SERIAL,
-   **description** TEXT NOT NULL,
-   **required_wins** INT NOT NULL,
+   **description** TEXT NOT NULL UNIQUE,
+   **required_wins** INT NOT NULL CHECK (required_wins > 0),
    #conditional_class_id INT NULL REFERENCES CLASS(class_id) ON DELETE SET NULL
 )
 
@@ -98,16 +122,50 @@ Le schéma relationnel traduit les entités et relations ci-dessus dans PostgreS
    PRIMARY KEY (player_id, unlocked_class_id)
 )
 
+5. **PLAYER_MISSION_PROGRESS** (
+   <u>#player_id</u> INT NOT NULL REFERENCES USER(player_id) ON DELETE CASCADE,
+   <u>#mission_id</u> INT NOT NULL REFERENCES MISSION_PROGRESSION(mission_id) ON DELETE CASCADE,
+   **current_wins** INT NOT NULL DEFAULT 0 CHECK (current_wins >= 0),
+   **completed** BOOLEAN NOT NULL DEFAULT FALSE,
+   **completed_at** TIMESTAMP NULL,
+   PRIMARY KEY (player_id, mission_id)
+)
+
 5. **MATCH** (
    <u>match_id</u> SERIAL,
    #player_1_id INT NOT NULL REFERENCES USER(player_id) ON DELETE CASCADE,
    #player_2_id INT NOT NULL REFERENCES USER(player_id) ON DELETE CASCADE,
    **score_p1** INT NOT NULL DEFAULT 0,
    **score_p2** INT NOT NULL DEFAULT 0,
-   **match_date** TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+   **status** VARCHAR(20) NOT NULL DEFAULT 'FINISHED' CHECK (status IN ('CODING', 'SIMULATING', 'INTERMISSION', 'FINISHED', 'CANCELLED')),
+   **current_round** INT NOT NULL DEFAULT 1 CHECK (current_round BETWEEN 1 AND 3),
+   #winner_id INT NULL REFERENCES USER(player_id) ON DELETE SET NULL,
+   #p1_class_id INT NULL REFERENCES CLASS(class_id) ON DELETE SET NULL,
+   #p2_class_id INT NULL REFERENCES CLASS(class_id) ON DELETE SET NULL,
+   **p1_elo_before** INT NULL,
+   **p2_elo_before** INT NULL,
+   **p1_elo_delta** INT NOT NULL DEFAULT 0,
+   **p2_elo_delta** INT NOT NULL DEFAULT 0,
+   **map_config** JSONB NOT NULL DEFAULT '{}'::jsonb,
+   **match_date** TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+   **finished_at** TIMESTAMP NULL
 )
 
-6. **SCRIPT** (
+6. **MATCH_ROUND** (
+   <u>round_id</u> SERIAL,
+   #match_id INT NOT NULL REFERENCES MATCH(match_id) ON DELETE CASCADE,
+   **round_number** INT NOT NULL CHECK (round_number BETWEEN 1 AND 3),
+   #winner_id INT NULL REFERENCES USER(player_id) ON DELETE SET NULL,
+   **finish_reason** VARCHAR(50) NOT NULL,
+   **p1_code** TEXT NOT NULL,
+   **p2_code** TEXT NOT NULL,
+   **obstacles** JSONB NOT NULL DEFAULT '[]'::jsonb,
+   **replay_log** JSONB NOT NULL,
+   **created_at** TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+   UNIQUE (match_id, round_number)
+)
+
+7. **SCRIPT** (
    <u>script_id</u> SERIAL,
    #match_id INT NULL REFERENCES MATCH(match_id) ON DELETE CASCADE,
    #player_id INT NOT NULL REFERENCES USER(player_id) ON DELETE CASCADE,

@@ -213,6 +213,156 @@ def on_tick(game):
         self.assertEqual(parsed['finishReason'], 'MAX_ROUNDS_REACHED')
         self.assertIn('rounds', parsed['log'])
 
+    def test_sudden_death_clears_obstacles_shrinks_zone_and_deals_damage(self):
+        from judge import run_match
+
+        code1 = """
+def on_tick(game):
+    if game.self.x < 2:
+        game.move('RIGHT')
+    else:
+        game.wait()
+"""
+        code2 = """
+def on_tick(game):
+    game.wait()
+"""
+        payload = self._base_payload(
+            code1,
+            code2,
+            grid_options={'width': 10, 'height': 6, 'obstacles': [{'x': 4, 'y': 3}]},
+            max_rounds=10,
+        )
+        payload['bot1']['maxHp'] = 60
+        payload['bot1']['hp'] = 60
+        payload['bot2']['maxHp'] = 30
+        payload['bot2']['hp'] = 30
+        payload['suddenDeath'] = {
+            'startRound': 3,
+            'shrinkInterval': 1,
+            'damagePerRound': 15,
+            'clearObstaclesOnStart': True,
+        }
+
+        result = run_match(payload)
+        self.assertEqual(result['finishReason'], 'ELIMINATION')
+        self.assertEqual(result['winner']['id'], 'bot1')
+        rounds = {r['roundNumber']: r for r in result['log']['rounds']}
+        self.assertFalse(rounds[3]['obstaclesActive'])
+        self.assertTrue(
+            any(e['type'] == 'OBSTACLES_CLEARED' for e in rounds[3]['environmentEvents'])
+        )
+        self.assertTrue(
+            any(
+                e['type'] == 'BOT_ELIMINATED' and e.get('reason') == 'SUDDEN_DEATH'
+                for e in rounds[5]['environmentEvents']
+            )
+        )
+
+    def test_sudden_death_double_ko_when_both_bots_outside_zone(self):
+        from judge import run_match
+
+        code = "def on_tick(game):\n    game.wait()\n"
+        payload = self._base_payload(code, code, max_rounds=10)
+        payload['bot1']['maxHp'] = 15
+        payload['bot1']['hp'] = 15
+        payload['bot2']['maxHp'] = 15
+        payload['bot2']['hp'] = 15
+        payload['suddenDeath'] = {
+            'startRound': 1,
+            'shrinkInterval': 1,
+            'damagePerRound': 15,
+        }
+
+        result = run_match(payload)
+        self.assertEqual(result['finishReason'], 'DOUBLE_KO')
+        self.assertIsNone(result['winner'])
+
+    def test_class_skills_charge_and_shield_with_damage_reduction(self):
+        from judge import run_match
+
+        code1 = """
+def on_tick(game):
+    enemy = game.nearest_enemy()
+    dist = game.distance_to(enemy)
+    if dist <= 3 and game.self.ap >= 3:
+        game.charge('RIGHT')
+    elif dist <= game.self.range and game.self.ap >= 2:
+        game.attack(enemy)
+    elif dist > 1:
+        game.move('RIGHT')
+    else:
+        game.wait()
+"""
+        code2 = """
+def on_tick(game):
+    if not game.self.shieldActive and game.self.ap >= 2:
+        game.shield()
+    else:
+        game.wait()
+"""
+        payload = self._base_payload(code1, code2, max_rounds=6)
+        payload['suddenDeath'] = False
+        payload['bot2'] = {
+            'id': 'bot2',
+            'name': 'Tanky',
+            'class': 'Tank',
+            'maxHp': 160,
+            'hp': 160,
+            'range': 1,
+            'damage': 15,
+            'maxAp': 2,
+        }
+        result = run_match(payload)
+        events = [
+            evt
+            for rnd in result['log']['rounds']
+            for turn in rnd['turns']
+            for evt in turn['events']
+        ]
+        self.assertTrue(any(e.get('type') == 'SKILL_USED' and e.get('skill') == 'shield' for e in events))
+        self.assertTrue(any(e.get('type') == 'SKILL_USED' and e.get('skill') == 'charge' for e in events))
+
+    def test_class_skill_snipe_and_class_restriction(self):
+        from judge import run_match
+
+        code_sniper = """
+def on_tick(game):
+    enemy = game.nearest_enemy()
+    if game.distance_to(enemy) <= game.self.range + 2 and game.self.ap >= 3:
+        game.snipe(enemy)
+    else:
+        game.move('RIGHT')
+"""
+        code_warrior_illegal = """
+def on_tick(game):
+    game.shield()
+"""
+        payload = self._base_payload(code_sniper, code_warrior_illegal, max_rounds=4)
+        payload['suddenDeath'] = False
+        payload['bot1'] = {
+            'id': 'bot1',
+            'name': 'Hawk',
+            'class': 'Sniper',
+            'maxHp': 70,
+            'hp': 70,
+            'range': 4,
+            'damage': 35,
+            'maxAp': 3,
+        }
+        result = run_match(payload)
+        self.assertEqual(result['finishReason'], 'ELIMINATION')
+        self.assertEqual(result['winner']['id'], 'bot1')
+        bot2_turns = [
+            t
+            for rnd in result['log']['rounds']
+            for t in rnd['turns']
+            if t['botId'] == 'bot2'
+        ]
+        self.assertGreater(len(bot2_turns), 0)
+        self.assertFalse(bot2_turns[0]['result']['success'])
+        self.assertEqual(bot2_turns[0]['result']['reason'], 'SKILL_NOT_ALLOWED_FOR_CLASS')
+
 
 if __name__ == '__main__':
     unittest.main()

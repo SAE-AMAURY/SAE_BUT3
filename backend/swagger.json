@@ -785,6 +785,114 @@
           "504": { "description": "Dépassement du délai maximal de simulation" }
         }
       }
+    },
+    "/api/leaderboard": {
+      "get": {
+        "summary": "Classement ELO paginé des joueurs avec statistiques et rang personnel optionnel",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "minimum": 1, "default": 1 }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": { "description": "Classement paginé et position du joueur connecté" },
+          "400": { "description": "Paramètres de pagination invalides" },
+          "500": { "description": "Erreur interne" }
+        }
+      }
+    },
+    "/api/profile": {
+      "get": {
+        "summary": "Profil complet du pilote connecté (ELO, statistiques V/D/N, classes débloquées)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Profil complet" },
+          "401": { "description": "Token manquant" },
+          "403": { "description": "Token invalide ou expiré" },
+          "404": { "description": "Utilisateur introuvable" },
+          "500": { "description": "Erreur interne" }
+        }
+      }
+    },
+    "/api/matches/history": {
+      "get": {
+        "summary": "Historique paginé des matchs terminés du joueur connecté",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "integer", "minimum": 1, "default": 1 }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": { "description": "Liste paginée des matchs terminés" },
+          "400": { "description": "Paramètres de pagination invalides" },
+          "401": { "description": "Token manquant" },
+          "403": { "description": "Token invalide ou expiré" },
+          "500": { "description": "Erreur interne" }
+        }
+      }
+    },
+    "/api/matches/{id}/rounds": {
+      "get": {
+        "summary": "Manches et journaux replay_log d'un match auquel le joueur a participé",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer", "minimum": 1 }
+          }
+        ],
+        "responses": {
+          "200": { "description": "Manches et replays JSON du match" },
+          "400": { "description": "Identifiant de match invalide" },
+          "401": { "description": "Token manquant" },
+          "403": { "description": "Accès interdit (non participant ou token invalide)" },
+          "404": { "description": "Match introuvable" },
+          "500": { "description": "Erreur interne" }
+        }
+      }
+    },
+    "/api/missions/me": {
+      "get": {
+        "summary": "Progression détaillée des missions et classes à débloquer du joueur connecté",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Liste des missions avec progression" },
+          "401": { "description": "Token manquant" },
+          "403": { "description": "Token invalide ou expiré" },
+          "500": { "description": "Erreur interne" }
+        }
+      }
     }
   }
 }

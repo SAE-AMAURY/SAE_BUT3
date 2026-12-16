@@ -3,6 +3,7 @@ import HomeView from '../views/HomeView.vue';
 import LoginView from '../views/LoginView.vue';
 import RegisterView from '../views/RegisterView.vue';
 import ArenaView from '../views/ArenaView.vue';
+import ClassSelectView from '../views/ClassSelectView.vue';
 import { isTokenValid, useAuth } from '../composables/useAuth.js';
 
 const routes = [
@@ -15,6 +16,12 @@ const routes = [
     path: '/arena',
     name: 'Arena',
     component: ArenaView,
+    meta: { requiresAuth: true },
+  },
+  {
+    path: '/classes',
+    name: 'Classes',
+    component: ClassSelectView,
     meta: { requiresAuth: true },
   },
   {

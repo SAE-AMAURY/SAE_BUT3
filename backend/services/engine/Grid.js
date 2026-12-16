@@ -42,6 +42,13 @@ export class Grid {
     return this.obstacleKeySet.has(`${x},${y}`);
   }
 
+  clearObstacles() {
+    const removedCount = this.obstacles.length;
+    this.obstacles = [];
+    this.obstacleKeySet.clear();
+    return removedCount;
+  }
+
   isCellFree(x, y) {
     return (
       this.isWithinBounds(x, y) &&
