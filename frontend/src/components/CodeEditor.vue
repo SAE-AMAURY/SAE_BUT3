@@ -12,6 +12,8 @@ self.MonacoEnvironment = {
 const props = defineProps({
   modelValue: { type: String, default: '' },
   language: { type: String, default: 'python' },
+  /** Lecture seule : script validé ou temps écoulé en match live (#101). */
+  readOnly: { type: Boolean, default: false },
 });
 const emit = defineEmits(['update:modelValue']);
 
@@ -43,6 +45,8 @@ onMounted(() => {
     automaticLayout: true,
     minimap: { enabled: false },
     fontSize: 14,
+    readOnly: props.readOnly,
+    readOnlyMessage: { value: 'Script verrouillé pour cette manche.' },
   });
 
   if (props.language === 'python') {
@@ -135,6 +139,11 @@ watch(
   (v) => {
     if (editor && v !== editor.getValue()) editor.setValue(v);
   }
+);
+
+watch(
+  () => props.readOnly,
+  (readOnly) => editor?.updateOptions({ readOnly })
 );
 
 onBeforeUnmount(() => {
