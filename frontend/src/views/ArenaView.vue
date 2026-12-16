@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { defineAsyncComponent } from 'vue';
-import { RouterLink, useRouter } from 'vue-router';
+import { RouterLink, useRoute, useRouter } from 'vue-router';
 import MatchmakingModal from '../components/MatchmakingModal.vue';
 import { useClasses } from '../composables/useClasses.js';
 import { useMatchmaking } from '../composables/useMatchmaking.js';
@@ -33,6 +33,19 @@ const {
 });
 const canSearchMatch = computed(
   () => Boolean(selectedCard.value) && connected.value
+);
+
+// « Rejouer » depuis l'écran de fin (#101) : relance la recherche dès que
+// la classe et la connexion sont prêtes.
+const route = useRoute();
+watch(
+  [() => route.query.rejouer, canSearchMatch],
+  ([rejouer, ready]) => {
+    if (!rejouer || !ready) return;
+    router.replace({ query: {} });
+    joinQueue(selectedCard.value.id);
+  },
+  { immediate: true }
 );
 const canvasRef = ref(null);
 const fileInputRef = ref(null);
