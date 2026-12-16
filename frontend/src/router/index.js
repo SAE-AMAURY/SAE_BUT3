@@ -4,6 +4,7 @@ import LoginView from '../views/LoginView.vue';
 import RegisterView from '../views/RegisterView.vue';
 import ArenaView from '../views/ArenaView.vue';
 import ClassSelectView from '../views/ClassSelectView.vue';
+import MatchView from '../views/MatchView.vue';
 import { isTokenValid, useAuth } from '../composables/useAuth.js';
 
 const routes = [
@@ -16,6 +17,12 @@ const routes = [
     path: '/arena',
     name: 'Arena',
     component: ArenaView,
+    meta: { requiresAuth: true },
+  },
+  {
+    path: '/match/:matchId(\\d+)',
+    name: 'Match',
+    component: MatchView,
     meta: { requiresAuth: true },
   },
   {
