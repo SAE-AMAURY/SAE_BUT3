@@ -19,6 +19,8 @@ export default defineConfig({
       '/api': 'http://localhost:3000',
       '/health': 'http://localhost:3000',
       '/api-docs': 'http://localhost:3000',
+      // Socket.io (#49) : long-polling HTTP puis upgrade WebSocket.
+      '/socket.io': { target: 'http://localhost:3000', ws: true },
     },
   },
 });

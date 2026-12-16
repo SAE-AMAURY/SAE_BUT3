@@ -1,6 +1,7 @@
 <script setup>
 import { RouterLink, RouterView, useRouter } from 'vue-router';
 import { useAuth } from './composables/useAuth.js';
+import NetworkStatus from './components/NetworkStatus.vue';
 
 const router = useRouter();
 const { currentUser, logout } = useAuth();
@@ -69,6 +70,7 @@ function handleLogout() {
           <!-- Auth Actions -->
           <div class="flex items-center gap-3">
             <template v-if="currentUser">
+              <NetworkStatus />
               <span
                 class="text-sm font-medium text-arena-soft hidden sm:inline"
               >
