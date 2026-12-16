@@ -1,6 +1,11 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { defineAsyncComponent } from 'vue';
+import { RouterLink, useRouter } from 'vue-router';
+import MatchmakingModal from '../components/MatchmakingModal.vue';
+import { useClasses } from '../composables/useClasses.js';
+import { useMatchmaking } from '../composables/useMatchmaking.js';
+import { useSocket } from '../composables/useSocket.js';
 import { useScripts } from '../composables/useScripts.js';
 import { useReplayPlayer } from '../composables/useReplayPlayer.js';
 import { useTraining } from '../composables/useTraining.js';
@@ -12,6 +17,23 @@ const CodeEditor = defineAsyncComponent(
 );
 
 const { saveScript } = useScripts();
+const router = useRouter();
+const { connected } = useSocket();
+const { selectedCard, loading: classLoading } = useClasses();
+const {
+  state: queueState,
+  elapsed: queueElapsed,
+  join: joinQueue,
+  cancel: cancelQueue,
+  retry: retryQueue,
+} = useMatchmaking({
+  // Bascule immédiate vers l'interface de match live.
+  onMatchFound: (match) =>
+    router.push({ name: 'Match', params: { matchId: match.matchId } }),
+});
+const canSearchMatch = computed(
+  () => Boolean(selectedCard.value) && connected.value
+);
 const canvasRef = ref(null);
 const fileInputRef = ref(null);
 const arenaWidth = 800;
@@ -202,7 +224,26 @@ async function handleSaveCode() {
       </div>
 
       <!-- Controls -->
-      <div class="flex items-center gap-3">
+      <div class="flex flex-wrap items-center gap-3">
+        <button
+          id="btn-find-match"
+          type="button"
+          @click="joinQueue(selectedCard?.id)"
+          :disabled="!canSearchMatch || queueState.open"
+          :title="
+            connected ? undefined : 'Serveur de jeu hors ligne pour le moment'
+          "
+          class="px-4 py-2 rounded-lg font-semibold text-sm bg-arena-coral hover:bg-arena-pink text-arena-bg transition-all disabled:opacity-50"
+        >
+          &#9876; Trouver un match
+        </button>
+        <RouterLink
+          v-if="!classLoading && !selectedCard"
+          to="/classes"
+          class="text-xs text-arena-amber underline underline-offset-2"
+        >
+          Choisissez une classe pour jouer en ligne
+        </RouterLink>
         <button
           id="btn-arena-toggle"
           @click="toggle"
@@ -231,6 +272,14 @@ async function handleSaveCode() {
         </button>
       </div>
     </div>
+
+    <MatchmakingModal
+      :state="queueState"
+      :elapsed="queueElapsed"
+      :class-name="selectedCard?.name ?? ''"
+      @cancel="cancelQueue"
+      @retry="retryQueue"
+    />
 
     <!-- Arena Grid Layout -->
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
