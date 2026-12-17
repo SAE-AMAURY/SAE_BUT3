@@ -3,6 +3,7 @@
  * Match live (issues #45 et #101) : bandeau adversaire / score, minuteur,
  * éditeur avec « Valider / Prêt » (verrouillé après envoi ou fin du temps),
  * replay de la manche jouée et écran de fin de partie.
+ * En adaptation (#54), l'éditeur reprend le script retenu à la manche précédente.
  */
 import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
@@ -15,7 +16,7 @@ import { useLiveMatch } from '../composables/useLiveMatch.js';
 import { useReplayPlayer } from '../composables/useReplayPlayer.js';
 import { DEFAULT_GRID, drawArena } from '../utils/arenaRenderer.js';
 import { STARTER_SCRIPT } from '../utils/botTemplates.js';
-import { MATCH_PHASE } from '../utils/liveMatch.js';
+import { MATCH_PHASE, canRestorePreviousCode } from '../utils/liveMatch.js';
 import { createTrainingApi } from '../utils/trainingApi.js';
 const CodeEditor = defineAsyncComponent(
   () => import('../components/CodeEditor.vue')
@@ -74,6 +75,29 @@ function setCode(code) {
 watch(botCode, (value) => {
   if (value !== loadedCode) codeTouched = true;
 });
+
+function forceCode(code) {
+  loadedCode = code;
+  codeTouched = false;
+  botCode.value = code;
+}
+
+// Début de l'adaptation (#54) : l'éditeur contient exactement le script
+// retenu par le serveur, même si le joueur avait tapé depuis sa validation.
+watch(
+  () => state.value.codeInjection,
+  (injection) => {
+    if (injection) forceCode(injection.code);
+  }
+);
+
+const canRestore = computed(() =>
+  canRestorePreviousCode(state.value, botCode.value)
+);
+
+function restorePreviousCode() {
+  if (canRestore.value) forceCode(state.value.previousRoundCode);
+}
 
 // Après un rechargement, le serveur renvoie le dernier script soumis.
 watch(
@@ -200,20 +224,33 @@ function playAgain() {
               >🔒 lecture seule</span
             >
           </h2>
-          <button
-            id="btn-match-submit"
-            type="button"
-            :disabled="!view.canSubmit"
-            class="px-4 py-1.5 rounded-md text-sm font-bold transition-colors disabled:cursor-not-allowed"
-            :class="
-              state.locked
-                ? 'bg-arena-primary/20 text-arena-primary border border-arena-primary/40'
-                : 'bg-arena-primary hover:bg-arena-soft text-arena-bg disabled:opacity-50'
-            "
-            @click="submit"
-          >
-            {{ submitLabel }}
-          </button>
+          <div class="flex items-center gap-2">
+            <button
+              v-if="state.previousRoundCode"
+              id="btn-match-restore"
+              type="button"
+              :disabled="!canRestore"
+              title="Remplace le script actuel par celui retenu à la manche précédente"
+              class="px-3 py-1.5 rounded-md text-xs font-semibold text-slate-200 bg-arena-bg hover:bg-arena-surface border border-arena-soft/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              @click="restorePreviousCode"
+            >
+              ↺ Rétablir le code du round précédent
+            </button>
+            <button
+              id="btn-match-submit"
+              type="button"
+              :disabled="!view.canSubmit"
+              class="px-4 py-1.5 rounded-md text-sm font-bold transition-colors disabled:cursor-not-allowed"
+              :class="
+                state.locked
+                  ? 'bg-arena-primary/20 text-arena-primary border border-arena-primary/40'
+                  : 'bg-arena-primary hover:bg-arena-soft text-arena-bg disabled:opacity-50'
+              "
+              @click="submit"
+            >
+              {{ submitLabel }}
+            </button>
+          </div>
         </div>
         <div class="h-96">
           <CodeEditor
