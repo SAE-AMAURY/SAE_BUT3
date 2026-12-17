@@ -91,9 +91,16 @@ export function useReplayPlayer() {
       .slice(0, index.value + 1)
       .map((frame) => ({
         key: frame.index,
-        label: frame.index === 0 ? 'START' : `R${frame.round} #${frame.step}`,
+        label:
+          frame.index === 0
+            ? 'START'
+            : frame.kind === 'environment'
+              ? `R${frame.round} ⚠`
+              : `R${frame.round} #${frame.step}`,
         text: describeFrame(replay.value, frame),
         failed: !frame.success,
+        // Mort subite (#59) : zone, obstacles détruits, dégâts de zone.
+        alert: frame.kind === 'environment',
       }));
     if (isFinished.value && replay.value.result) {
       entries.push({
