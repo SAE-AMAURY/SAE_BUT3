@@ -114,6 +114,7 @@ describe('Issue #35 - Front : parseur de logs JSON de combat (MatchLogger)', () 
         position: { x: 1, y: 1 },
         direction: 'EAST',
         isAlive: true,
+        shieldActive: false,
       });
       assert.equal(botState(initial, 'bot-2').hp, 50);
     });
@@ -239,5 +240,128 @@ describe('Issue #35 - Front : parseur de logs JSON de combat (MatchLogger)', () 
       seq.goTo(4);
       assert.equal(seq.reset().step, 0);
     });
+  });
+});
+
+describe('Issue #59 - Front : mort subite et compétences dans le replay', () => {
+  const sd = parseMatchLog(
+    readFileSync(
+      new URL('./fixtures/sudden-death-log.json', import.meta.url),
+      'utf8'
+    )
+  );
+  const frameBot = (frame, id) => frame.bots.find((b) => b.id === id);
+
+  it('expose la configuration de mort subite', () => {
+    assert.deepEqual(sd.suddenDeath, {
+      startRound: 2,
+      shrinkInterval: 1,
+      damagePerRound: 15,
+      clearObstaclesOnStart: true,
+    });
+  });
+
+  it('insère une étape « environnement » avant les actions d un round', () => {
+    assert.deepEqual(
+      sd.frames.map((f) => f.kind),
+      [
+        'start',
+        'action',
+        'action',
+        'environment',
+        'action',
+        'action',
+        'environment',
+      ]
+    );
+    const env = sd.frames[3];
+    assert.equal(env.round, 2);
+    assert.equal(env.botId, null);
+    assert.equal(env.success, true);
+    assert.deepEqual(
+      env.events.map((e) => e.type),
+      [
+        'SUDDEN_DEATH_ACTIVATED',
+        'OBSTACLES_CLEARED',
+        'ZONE_SHRUNK',
+        'ZONE_DAMAGE',
+        'ZONE_DAMAGE',
+      ]
+    );
+  });
+
+  it('garde une élimination par la zone même sans action dans le round', () => {
+    const last = sd.frames.at(-1);
+    assert.equal(last.kind, 'environment');
+    assert.equal(last.round, 3);
+    assert.equal(frameBot(last, 'bot-2').isAlive, false);
+    assert.equal(frameBot(last, 'bot-2').hp, 0);
+  });
+
+  it('applique les dégâts de zone aux PV dès l étape environnement', () => {
+    const env = sd.frames[3];
+    assert.equal(frameBot(env, 'bot-1').hp, 120);
+    assert.equal(frameBot(env, 'bot-2').hp, 15);
+  });
+
+  it('suit l état de l arène à chaque frame (zone sûre, obstacles)', () => {
+    const before = sd.frames[2].arena;
+    assert.equal(before.suddenDeathActive, false);
+    assert.equal(before.obstaclesActive, true);
+    assert.deepEqual(before.safeZone, { minX: 0, maxX: 4, minY: 0, maxY: 3 });
+
+    for (const frame of sd.frames.slice(3)) {
+      assert.equal(frame.arena.suddenDeathActive, true);
+      assert.equal(frame.arena.obstaclesActive, false);
+      assert.deepEqual(frame.arena.safeZone, {
+        minX: 1,
+        maxX: 3,
+        minY: 1,
+        maxY: 2,
+      });
+    }
+  });
+
+  it('retire les obstacles détruits des frames suivantes', () => {
+    assert.equal(sd.frames[2].arena.obstacles.length, 2);
+    for (const frame of sd.frames.slice(3)) {
+      assert.deepEqual(frame.arena.obstacles, []);
+    }
+  });
+
+  it('retire un obstacle isolé (OBSTACLE_REMOVED)', () => {
+    const log = JSON.parse(
+      readFileSync(
+        new URL('./fixtures/sudden-death-log.json', import.meta.url),
+        'utf8'
+      )
+    );
+    log.rounds[1].obstaclesActive = true;
+    log.rounds[1].environmentEvents = [
+      { type: 'OBSTACLE_REMOVED', x: 2, y: 1 },
+    ];
+    const parsed = parseMatchLog(log);
+    assert.deepEqual(parsed.frames[3].arena.obstacles, [{ x: 2, y: 2 }]);
+  });
+
+  it('suit le bouclier actif des bots (snapshot shieldActive)', () => {
+    assert.equal(frameBot(sd.frames[0], 'bot-1').shieldActive, false);
+    assert.equal(frameBot(sd.frames[1], 'bot-1').shieldActive, true);
+    assert.equal(frameBot(sd.frames[2], 'bot-1').shieldActive, false);
+  });
+
+  it('reste compatible avec un log sans mort subite', () => {
+    const plain = parseMatchLog(FIXTURE_TEXT);
+    assert.equal(plain.suddenDeath, null);
+    assert.ok(plain.frames.every((f) => f.kind !== 'environment'));
+    assert.equal(plain.frames[1].arena.suddenDeathActive, false);
+    assert.deepEqual(plain.frames[1].arena.obstacles, plain.grid.obstacles);
+  });
+
+  it('les étapes environnement ne comptent pas comme un tour de bot', () => {
+    const seq = createReplaySequencer(sd);
+    seq.goTo(2);
+    // Fin du tour suivant = charge de bot-1 (frame 4), pas l'environnement.
+    assert.equal(seq.nextTurn().index, 4);
   });
 });

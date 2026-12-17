@@ -3,7 +3,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseMatchLog } from '../src/utils/matchReplay.js';
 import { buildScene } from '../src/utils/replayScene.js';
-import { drawArena } from '../src/utils/arenaRenderer.js';
+import {
+  DANGER_COLOR,
+  SAFE_ZONE_COLOR,
+  SHIELD_COLOR,
+  SNIPE_COLOR,
+  drawArena,
+} from '../src/utils/arenaRenderer.js';
 
 /** Faux contexte 2D : enregistre les appels, accepte toutes les propriétés. */
 function createMockContext() {
@@ -93,5 +99,112 @@ describe('Issue #36 - Front : rendu Canvas de l arène', () => {
         );
       }
     }
+  });
+});
+
+describe('Issue #59 - Front : rendu de la mort subite et des compétences', () => {
+  const sd = parseMatchLog(
+    readFileSync(
+      new URL('./fixtures/sudden-death-log.json', import.meta.url),
+      'utf8'
+    )
+  );
+
+  /** Faux contexte qui note aussi la couleur et l'opacité de chaque appel. */
+  function createStyledContext() {
+    const calls = [];
+    const state = { fillStyle: null, strokeStyle: null, globalAlpha: 1 };
+    const ctx = new Proxy(state, {
+      get(target, prop) {
+        if (prop in target) return target[prop];
+        return (...args) =>
+          calls.push({
+            fn: prop,
+            args,
+            fillStyle: target.fillStyle,
+            strokeStyle: target.strokeStyle,
+            globalAlpha: target.globalAlpha,
+          });
+      },
+      set(target, prop, value) {
+        target[prop] = value;
+        return true;
+      },
+    });
+    return { ctx, calls };
+  }
+
+  const draw = (index, progress) => {
+    const { ctx, calls } = createStyledContext();
+    drawArena(ctx, 800, 450, sd.grid, buildScene(sd, index, progress));
+    return calls;
+  };
+  const dangerFills = (calls) =>
+    calls.filter((c) => c.fn === 'fillRect' && c.fillStyle === DANGER_COLOR);
+
+  it('aucun voile de danger avant la mort subite', () => {
+    assert.equal(dangerFills(draw(2, 1)).length, 0);
+  });
+
+  it('voile rouge sur chaque case hors zone sûre', () => {
+    const calls = draw(4, 1);
+    assert.equal(dangerFills(calls).length, 14);
+    // Grille 5 x 4 dans 800 x 450 : cases de 112,5 px, décalage de 118,75 px.
+    const corner = dangerFills(calls).find(
+      (c) => c.args[0] === 118.75 && c.args[1] === 0
+    );
+    assert.ok(corner, 'la case (0, 0) est voilée');
+  });
+
+  it('le voile reste à chaque frame de mort subite', () => {
+    for (const index of [3, 5, 6]) {
+      assert.equal(dangerFills(draw(index, 1)).length, 14);
+    }
+  });
+
+  it('hachure les cases dangereuses et encadre la zone sûre', () => {
+    const calls = draw(4, 1);
+    assert.ok(
+      calls.some((c) => c.fn === 'stroke' && c.strokeStyle === DANGER_COLOR)
+    );
+    assert.ok(
+      calls.some(
+        (c) => c.fn === 'strokeRect' && c.strokeStyle === SAFE_ZONE_COLOR
+      )
+    );
+  });
+
+  it('les obstacles détruits ne sont plus dessinés', () => {
+    const before = draw(2, 1).filter((c) => c.fn === 'clip').length;
+    const after = draw(4, 1).filter((c) => c.fn === 'clip').length;
+    assert.equal(before, 2);
+    assert.equal(after, 0);
+  });
+
+  it('dessine un halo de bouclier autour du bot protégé', () => {
+    const shielded = draw(1, 1).filter(
+      (c) => c.fn === 'arc' && c.strokeStyle === SHIELD_COLOR
+    );
+    assert.ok(shielded.length >= 1);
+    const none = draw(0, 1).filter(
+      (c) => c.fn === 'arc' && c.strokeStyle === SHIELD_COLOR
+    );
+    assert.equal(none.length, 0);
+  });
+
+  it('trace le tir du snipe jusqu à la cible', () => {
+    const calls = draw(2, 0.25);
+    assert.ok(
+      calls.some((c) => c.fn === 'lineTo' && c.strokeStyle === SNIPE_COLOR)
+    );
+  });
+
+  it('affiche la bannière de mort subite', () => {
+    const calls = draw(3, 0.3);
+    assert.ok(
+      calls.some(
+        (c) => c.fn === 'fillText' && /MORT SUBITE/.test(String(c.args[0]))
+      )
+    );
   });
 });
