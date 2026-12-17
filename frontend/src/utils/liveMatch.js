@@ -119,6 +119,10 @@ export function createLiveMatch({
     submitting: false,
     timeUp: false,
     lastCode: null,
+    // Script retenu par le serveur à la manche précédente (#54).
+    previousRoundCode: null,
+    // Code à écrire dans l'éditeur au début de l'adaptation : { round, code }.
+    codeInjection: null,
     lastRound: null,
     opponentDisconnected: null,
     end: null,
@@ -172,6 +176,10 @@ export function createLiveMatch({
       if (!isThisMatch(payload) || isTerminal()) return;
       const round = Number(payload.currentRound ?? state.round);
       const newRound = round !== state.round;
+      const lastCode = payload.lastCode ?? state.lastCode;
+      // Début d'adaptation : le serveur renvoie le script qu'il a retenu
+      // (soumis par le joueur, ou brouillon / code précédent sur timeout).
+      const adaptation = newRound && round > 1 && Boolean(lastCode);
       setState({
         phase: STATUS_TO_PHASE[payload.status] ?? state.phase,
         round,
@@ -179,7 +187,11 @@ export function createLiveMatch({
         side: state.side ?? (SIDES.has(payload.side) ? payload.side : null),
         locked: Boolean(payload.locked),
         opponentLocked: Boolean(payload.opponentLocked),
-        lastCode: payload.lastCode ?? state.lastCode,
+        lastCode,
+        previousRoundCode: adaptation ? lastCode : state.previousRoundCode,
+        codeInjection: adaptation
+          ? { round, code: lastCode }
+          : state.codeInjection,
         submitting: newRound ? false : state.submitting && !payload.locked,
         timeUp: newRound ? false : state.timeUp,
         nextRound: null,
@@ -555,4 +567,13 @@ export function describeIntermission(state) {
     stakes: roundStakes(playerScores, scores),
     hasReplay: Boolean(round.replayLog),
   };
+}
+
+/** Bouton « Rétablir le code du round précédent » (#54). */
+export function canRestorePreviousCode(state, currentCode) {
+  return (
+    Boolean(state?.previousRoundCode) &&
+    currentCode !== state.previousRoundCode &&
+    describeLiveMatch(state).canSubmit
+  );
 }
