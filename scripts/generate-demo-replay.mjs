@@ -8,6 +8,7 @@
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { simulateMatch } from '../backend/services/engine/index.js';
+import { hasLineOfSight } from '../backend/services/engine/lineOfSight.js';
 
 const OUTPUT = new URL(
   '../frontend/src/assets/replays/demo-match.json',
@@ -26,10 +27,12 @@ const distance = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 /**
  * IA de démo : n'émet que des actions valides (le moteur rejoue en boucle
  * une action refusée). `kite` : recule après avoir tiré (Sniper).
+ * Compétences (#59) : `shield` pour le Tank, `snipe` pour le Sniper.
  */
-function makeBrain({ kite = false } = {}) {
+function makeBrain({ kite = false, shield = false, snipe = false } = {}) {
   return ({ self, opponent, grid }) => {
-    const blocked = new Set(grid.obstacles.map((o) => `${o.x},${o.y}`));
+    const walls = new Set(grid.obstacles.map((o) => `${o.x},${o.y}`));
+    const blocked = new Set(walls);
     blocked.add(`${opponent.position.x},${opponent.position.y}`);
     const isFree = ({ x, y }) =>
       x >= 0 &&
@@ -39,13 +42,29 @@ function makeBrain({ kite = false } = {}) {
       !blocked.has(`${x},${y}`);
 
     const dist = distance(self.position, opponent.position);
-    if (dist <= self.range && self.ap >= 2) {
+    const inSight = hasLineOfSight(self.position, opponent.position, {
+      width: grid.width,
+      height: grid.height,
+      isObstacle: (x, y) => walls.has(`${x},${y}`),
+    });
+    if (shield && !self.shieldActive && self.ap === self.maxAp && dist <= 6) {
+      return { type: 'SHIELD' };
+    }
+    if (
+      snipe &&
+      inSight &&
+      dist <= self.range + 2 &&
+      self.ap >= 3
+    ) {
+      return { type: 'SNIPE', targetId: opponent.id };
+    }
+    if (inSight && dist <= self.range && self.ap >= 2) {
       return { type: 'ATTACK', targetId: opponent.id };
     }
     if (self.ap < 1) return { type: 'PASS' };
 
-    const retreat = kite && dist <= self.range;
-    if (!retreat && dist <= self.range) return { type: 'PASS' };
+    const retreat = kite && dist <= self.range && inSight;
+    if (!retreat && dist <= self.range && inSight) return { type: 'PASS' };
 
     let best = null;
     for (const [direction, d] of Object.entries(DIRECTIONS)) {
@@ -76,8 +95,10 @@ const { log, winner, finishReason } = simulateMatch({
   },
   matchId: 'demo-match',
   maxRounds: 30,
-  decisionFn1: makeBrain(),
-  decisionFn2: makeBrain({ kite: true }),
+  // Mort subite visible dans la démo (#59) : départ au round 8.
+  suddenDeath: { startRound: 8, shrinkInterval: 3, damagePerRound: 15 },
+  decisionFn1: makeBrain({ shield: true }),
+  decisionFn2: makeBrain({ kite: true, snipe: true }),
 });
 
 log.metadata.date = '2026-01-01T00:00:00.000Z'; // fichier stable entre deux générations
