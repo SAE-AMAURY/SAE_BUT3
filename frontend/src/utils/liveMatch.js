@@ -476,3 +476,83 @@ export function summarizeMatchEnd(state) {
     unlockedClasses: isWinner ? (end.unlockedClasses ?? []) : [],
   };
 }
+
+const WINS_REQUIRED = 2;
+const MAX_MATCH_ROUNDS = 3;
+
+const ROUND_TITLES = {
+  won: (n) => `Manche ${n} gagnée !`,
+  lost: (n) => `Manche ${n} perdue`,
+  draw: (n) => `Manche ${n} nulle`,
+};
+
+/** Raison de fin d'un round (moteur : CombatLoop.checkWinConditions). */
+function roundReasonLabel(finishReason, outcome) {
+  switch (finishReason) {
+    case 'ELIMINATION':
+      return outcome === 'won'
+        ? 'Bot adverse éliminé'
+        : 'Votre bot a été éliminé';
+    case 'DOUBLE_KO':
+      return 'Double K.O. : les deux bots sont tombés';
+    case 'MAX_ROUNDS_REACHED':
+      if (outcome === 'won') {
+        return 'Limite de tours atteinte : vous aviez plus de PV';
+      }
+      if (outcome === 'lost') {
+        return 'Limite de tours atteinte : l’adversaire avait plus de PV';
+      }
+      return 'Limite de tours atteinte : PV à égalité';
+    case 'FORFEIT':
+      return 'Victoire par forfait';
+    default:
+      return 'Manche terminée';
+  }
+}
+
+function roundStakes({ mine, theirs }, scores) {
+  const best = Math.max(scores.p1, scores.p2);
+  if (best < WINS_REQUIRED - 1) return null;
+  if (scores.p1 === scores.p2)
+    return 'Manche décisive : le vainqueur remporte le match';
+  if (mine === null) return 'Balle de match';
+  return mine > theirs
+    ? 'Balle de match pour vous'
+    : 'Balle de match pour l’adversaire';
+}
+
+/**
+ * Écran d'intermède (issue #53) : affiché dès `round:result` et jusqu'au
+ * `match:state` de la manche suivante. Null pendant le code, après la
+ * manche décisive (l'écran de fin prend le relais) et une fois le match fini.
+ */
+export function describeIntermission(state) {
+  const round = state?.lastRound;
+  if (
+    !round ||
+    round.roundNumber !== state.round ||
+    TERMINAL_PHASES.has(state.phase)
+  ) {
+    return null;
+  }
+
+  const { scores } = state;
+  const decided =
+    Math.max(scores.p1, scores.p2) >= WINS_REQUIRED ||
+    round.roundNumber >= MAX_MATCH_ROUNDS;
+  if (decided) return null;
+
+  const playerScores = scoresForPlayer(state);
+  return {
+    roundNumber: round.roundNumber,
+    nextRound: state.nextRound ?? round.roundNumber + 1,
+    outcome: round.outcome,
+    title: ROUND_TITLES[round.outcome](round.roundNumber),
+    reasonLabel: roundReasonLabel(round.finishReason, round.outcome),
+    myScore: playerScores.mine,
+    opponentScore: playerScores.theirs,
+    neutralScore: `${scores.p1} – ${scores.p2}`,
+    stakes: roundStakes(playerScores, scores),
+    hasReplay: Boolean(round.replayLog),
+  };
+}

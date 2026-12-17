@@ -5,6 +5,7 @@ import { useSocket } from './useSocket.js';
 import {
   MATCH_PHASE,
   createLiveMatch,
+  describeIntermission,
   describeLiveMatch,
   summarizeMatchEnd,
 } from '../utils/liveMatch.js';
@@ -72,6 +73,7 @@ export function useLiveMatch({ matchId, getCode }) {
     state,
     view: computed(() => describeLiveMatch(state.value)),
     summary: computed(() => summarizeMatchEnd(state.value)),
+    intermission: computed(() => describeIntermission(state.value)),
     submit: () => live.submit(getCode()),
   };
 }
