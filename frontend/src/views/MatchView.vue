@@ -9,6 +9,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router';
 import CountdownTimer from '../components/CountdownTimer.vue';
 import MatchBanner from '../components/MatchBanner.vue';
 import MatchEndScreen from '../components/MatchEndScreen.vue';
+import RoundIntermission from '../components/RoundIntermission.vue';
 import { useAuth } from '../composables/useAuth.js';
 import { useLiveMatch } from '../composables/useLiveMatch.js';
 import { useReplayPlayer } from '../composables/useReplayPlayer.js';
@@ -39,7 +40,7 @@ const botCode = ref(STARTER_SCRIPT);
 let codeTouched = false;
 let loadedCode = STARTER_SCRIPT;
 
-const { state, view, summary, submit } = useLiveMatch({
+const { state, view, summary, intermission, submit } = useLiveMatch({
   matchId,
   getCode: () => botCode.value,
 });
@@ -49,8 +50,12 @@ const isOver = computed(() =>
     state.value.phase
   )
 );
+// Pendant l'intermède, le décompte est affiché dans son propre écran (#53).
 const showTimer = computed(
-  () => !isOver.value && state.value.phase !== MATCH_PHASE.PREPARING
+  () =>
+    !isOver.value &&
+    !intermission.value &&
+    state.value.phase !== MATCH_PHASE.PREPARING
 );
 const submitLabel = computed(() => {
   if (state.value.submitting) return 'Envoi…';
@@ -89,7 +94,8 @@ onMounted(async () => {
 /* ---------- Replay de la manche jouée ---------- */
 
 const canvasRef = ref(null);
-const { replay, scene, isPlaying, load, toggle } = useReplayPlayer();
+const replaySection = ref(null);
+const { replay, scene, isPlaying, load, toggle, reset } = useReplayPlayer();
 const grid = computed(() => replay.value?.grid ?? DEFAULT_GRID);
 const lastRoundOutcome = computed(
   () => ROUND_OUTCOMES[state.value.lastRound?.outcome] ?? null
@@ -108,6 +114,13 @@ watch(
   }
 );
 watch(scene, renderArena);
+
+/** « Revoir le replay » de l'intermède : relance la manche depuis le début. */
+function replayRound() {
+  reset();
+  if (!isPlaying.value) toggle();
+  replaySection.value?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
 onMounted(renderArena);
 
 /* ---------- Fin de partie ---------- */
@@ -154,6 +167,13 @@ function playAgain() {
         Relancer une recherche
       </button>
     </div>
+
+    <RoundIntermission
+      v-if="intermission"
+      :intermission="intermission"
+      :match-id="matchId"
+      @replay="replayRound"
+    />
 
     <CountdownTimer v-if="showTimer" :match-id="matchId" />
 
@@ -213,6 +233,7 @@ function playAgain() {
 
       <!-- Replay de la dernière manche -->
       <section
+        ref="replaySection"
         class="rounded-xl border border-arena-soft/20 bg-arena-deep/80 p-4 space-y-3"
         aria-label="Replay de la manche"
       >
