@@ -1,0 +1,140 @@
+{
+  "metadata": {
+    "matchId": "sudden-death-test",
+    "date": "2026-01-01T00:00:00.000Z",
+    "maxRounds": 10,
+    "suddenDeath": {
+      "startRound": 2,
+      "shrinkInterval": 1,
+      "damagePerRound": 15,
+      "clearObstaclesOnStart": true
+    },
+    "grid": {
+      "width": 5,
+      "height": 4,
+      "obstacles": [
+        { "x": 2, "y": 1 },
+        { "x": 2, "y": 2 }
+      ]
+    },
+    "bots": [
+      {
+        "id": "bot-1",
+        "name": "Alpha",
+        "class": "Tank",
+        "maxHp": 150,
+        "range": 1,
+        "damage": 20,
+        "maxAp": 3,
+        "initialPosition": { "x": 0, "y": 0 },
+        "initialDirection": "EAST"
+      },
+      {
+        "id": "bot-2",
+        "name": "Omega",
+        "class": "Sniper",
+        "maxHp": 30,
+        "range": 3,
+        "damage": 20,
+        "maxAp": 3,
+        "initialPosition": { "x": 4, "y": 3 },
+        "initialDirection": "WEST"
+      }
+    ]
+  },
+  "rounds": [
+    {
+      "roundNumber": 1,
+      "obstaclesActive": true,
+      "safeZone": { "minX": 0, "maxX": 4, "minY": 0, "maxY": 3 },
+      "environmentEvents": [],
+      "turns": [
+        {
+          "step": 1,
+          "botId": "bot-1",
+          "action": { "type": "SHIELD" },
+          "result": { "success": true, "action": "SHIELD", "shieldActive": true, "apRemaining": 1 },
+          "events": [
+            { "type": "SKILL_USED", "skill": "shield", "botId": "bot-1", "targetId": null, "damage": 0, "shieldAbsorbed": 0 }
+          ],
+          "snapshot": [
+            { "id": "bot-1", "hp": 150, "ap": 1, "position": { "x": 0, "y": 0 }, "direction": "EAST", "isAlive": true, "shieldActive": true },
+            { "id": "bot-2", "hp": 30, "ap": 3, "position": { "x": 4, "y": 3 }, "direction": "WEST", "isAlive": true, "shieldActive": false }
+          ]
+        },
+        {
+          "step": 2,
+          "botId": "bot-2",
+          "action": { "type": "SNIPE", "targetId": "bot-1" },
+          "result": { "success": true, "action": "SNIPE", "targetId": "bot-1", "damage": 15, "shieldAbsorbed": 15, "targetHp": 135, "apRemaining": 0 },
+          "events": [
+            { "type": "SKILL_USED", "skill": "snipe", "botId": "bot-2", "targetId": "bot-1", "damage": 15, "shieldAbsorbed": 15 }
+          ],
+          "snapshot": [
+            { "id": "bot-1", "hp": 135, "ap": 3, "position": { "x": 0, "y": 0 }, "direction": "EAST", "isAlive": true, "shieldActive": false },
+            { "id": "bot-2", "hp": 30, "ap": 0, "position": { "x": 4, "y": 3 }, "direction": "WEST", "isAlive": true, "shieldActive": false }
+          ]
+        }
+      ]
+    },
+    {
+      "roundNumber": 2,
+      "obstaclesActive": false,
+      "safeZone": { "minX": 1, "maxX": 3, "minY": 1, "maxY": 2 },
+      "environmentEvents": [
+        { "type": "SUDDEN_DEATH_ACTIVATED", "round": 2 },
+        { "type": "OBSTACLES_CLEARED", "removedCount": 2 },
+        { "type": "ZONE_SHRUNK", "safeZone": { "minX": 1, "maxX": 3, "minY": 1, "maxY": 2 } },
+        { "type": "ZONE_DAMAGE", "botId": "bot-1", "damage": 15, "remainingHp": 120 },
+        { "type": "ZONE_DAMAGE", "botId": "bot-2", "damage": 15, "remainingHp": 15 }
+      ],
+      "turns": [
+        {
+          "step": 3,
+          "botId": "bot-1",
+          "action": { "type": "CHARGE", "direction": "RIGHT" },
+          "result": { "success": true, "action": "CHARGE", "stepsMoved": 2, "position": { "x": 2, "y": 0 }, "targetId": null, "damage": 0, "shieldAbsorbed": 0, "targetHp": null, "apRemaining": 0, "elimination": false },
+          "events": [
+            { "type": "BOT_MOVED", "botId": "bot-1", "from": { "x": 0, "y": 0 }, "to": { "x": 2, "y": 0 }, "direction": "RIGHT" },
+            { "type": "SKILL_USED", "skill": "charge", "botId": "bot-1", "targetId": null, "damage": 0, "shieldAbsorbed": 0 }
+          ],
+          "snapshot": [
+            { "id": "bot-1", "hp": 120, "ap": 0, "position": { "x": 2, "y": 0 }, "direction": "RIGHT", "isAlive": true, "shieldActive": false },
+            { "id": "bot-2", "hp": 15, "ap": 3, "position": { "x": 4, "y": 3 }, "direction": "WEST", "isAlive": true, "shieldActive": false }
+          ]
+        },
+        {
+          "step": 4,
+          "botId": "bot-2",
+          "action": { "type": "PASS" },
+          "result": { "success": true, "action": "PASS" },
+          "events": [{ "type": "TURN_PASSED", "botId": "bot-2" }],
+          "snapshot": [
+            { "id": "bot-1", "hp": 120, "ap": 0, "position": { "x": 2, "y": 0 }, "direction": "RIGHT", "isAlive": true, "shieldActive": false },
+            { "id": "bot-2", "hp": 15, "ap": 0, "position": { "x": 4, "y": 3 }, "direction": "WEST", "isAlive": true, "shieldActive": false }
+          ]
+        }
+      ]
+    },
+    {
+      "roundNumber": 3,
+      "obstaclesActive": false,
+      "safeZone": { "minX": 1, "maxX": 3, "minY": 1, "maxY": 2 },
+      "environmentEvents": [
+        { "type": "ZONE_DAMAGE", "botId": "bot-1", "damage": 15, "remainingHp": 105 },
+        { "type": "ZONE_DAMAGE", "botId": "bot-2", "damage": 15, "remainingHp": 0 },
+        { "type": "BOT_ELIMINATED", "botId": "bot-2", "eliminatedBy": null, "reason": "SUDDEN_DEATH" }
+      ],
+      "turns": []
+    }
+  ],
+  "result": {
+    "winnerId": "bot-1",
+    "reason": "ELIMINATION",
+    "totalRounds": 3,
+    "finalBots": [
+      { "id": "bot-1", "hp": 105, "isAlive": true, "position": { "x": 2, "y": 0 } },
+      { "id": "bot-2", "hp": 0, "isAlive": false, "position": { "x": 4, "y": 3 } }
+    ]
+  }
+}

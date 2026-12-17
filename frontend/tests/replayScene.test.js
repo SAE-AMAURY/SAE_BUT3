@@ -8,6 +8,7 @@ import {
   buildScene,
   describeFrame,
   describeResult,
+  dangerCells,
 } from '../src/utils/replayScene.js';
 
 const replay = parseMatchLog(
@@ -123,6 +124,199 @@ describe('Issue #36 - Front : scène animée du replay', () => {
 
     it('annonce le vainqueur', () => {
       assert.equal(describeResult(replay), 'Victoire de Alpha (élimination)');
+    });
+  });
+});
+
+describe('Issue #59 - Front : scène de mort subite et compétences', () => {
+  const sd = parseMatchLog(
+    readFileSync(
+      new URL('./fixtures/sudden-death-log.json', import.meta.url),
+      'utf8'
+    )
+  );
+  const effects = (scene, type) => scene.effects.filter((e) => e.type === type);
+
+  describe('dangerCells - cases hors zone sûre', () => {
+    it('liste toutes les cases hors de la zone', () => {
+      const cells = dangerCells(
+        { width: 5, height: 4 },
+        { minX: 1, maxX: 3, minY: 1, maxY: 2 }
+      );
+      // 20 cases - 6 cases sûres
+      assert.equal(cells.length, 14);
+      assert.ok(cells.some((c) => c.x === 0 && c.y === 0));
+      assert.ok(!cells.some((c) => c.x === 2 && c.y === 1));
+    });
+
+    it('aucune case si la zone couvre toute la grille ou est absente', () => {
+      assert.deepEqual(
+        dangerCells(
+          { width: 5, height: 4 },
+          { minX: 0, maxX: 4, minY: 0, maxY: 3 }
+        ),
+        []
+      );
+      assert.deepEqual(dangerCells({ width: 5, height: 4 }, null), []);
+    });
+  });
+
+  describe('arène de la scène', () => {
+    it('pas de zone dangereuse avant la mort subite', () => {
+      const scene = buildScene(sd, 2, 1);
+      assert.equal(scene.arena.suddenDeathActive, false);
+      assert.deepEqual(scene.arena.dangerCells, []);
+      assert.equal(scene.arena.obstacles.length, 2);
+    });
+
+    it('cases hors zone sûre lisibles à chaque round de mort subite', () => {
+      for (const index of [3, 4, 5, 6]) {
+        const scene = buildScene(sd, index, 1);
+        assert.equal(scene.arena.suddenDeathActive, true);
+        assert.equal(scene.arena.dangerCells.length, 14);
+        assert.deepEqual(scene.arena.safeZone, {
+          minX: 1,
+          maxX: 3,
+          minY: 1,
+          maxY: 2,
+        });
+      }
+    });
+
+    it('les obstacles s effacent pendant l étape qui les détruit', () => {
+      const mid = buildScene(sd, 3, 0.75);
+      assert.equal(mid.arena.obstacles.length, 2);
+      assert.ok(mid.arena.obstacles.every((o) => o.alpha > 0 && o.alpha < 1));
+      assert.deepEqual(buildScene(sd, 3, 1).arena.obstacles, []);
+    });
+
+    it('les obstacles détruits ne reviennent pas aux frames suivantes', () => {
+      assert.deepEqual(buildScene(sd, 4, 0).arena.obstacles, []);
+      assert.deepEqual(buildScene(sd, 6, 0.5).arena.obstacles, []);
+    });
+
+    it('la zone se resserre progressivement pendant l étape ZONE_SHRUNK', () => {
+      const start = buildScene(sd, 3, 0);
+      const end = buildScene(sd, 3, 1);
+      assert.deepEqual(start.arena.safeZone, {
+        minX: 0,
+        maxX: 4,
+        minY: 0,
+        maxY: 3,
+      });
+      assert.deepEqual(end.arena.safeZone, {
+        minX: 1,
+        maxX: 3,
+        minY: 1,
+        maxY: 2,
+      });
+    });
+  });
+
+  describe('effets de l étape environnement', () => {
+    it('bannière « Mort subite » à l activation', () => {
+      const [banner] = effects(buildScene(sd, 3, 0.3), 'banner');
+      assert.match(banner.text, /mort subite/i);
+    });
+
+    it('dégâts de zone sur chaque bot hors zone', () => {
+      const zone = effects(buildScene(sd, 3, 0.8), 'zoneDamage');
+      assert.deepEqual(
+        zone.map((e) => [e.botId, e.text]),
+        [
+          ['bot-1', '-15'],
+          ['bot-2', '-15'],
+        ]
+      );
+    });
+
+    it('élimination par la zone', () => {
+      const scene = buildScene(sd, 6, 0.8);
+      assert.equal(effects(scene, 'elimination')[0].botId, 'bot-2');
+    });
+
+    it('aucun bot actif pendant l étape environnement', () => {
+      const scene = buildScene(sd, 3, 0.5);
+      assert.equal(scene.activeBotId, null);
+      assert.ok(scene.bots.every((b) => !b.isActive));
+    });
+  });
+
+  describe('compétences de classe et bouclier', () => {
+    it('shield : effet de bouclier et état actif sur le bot', () => {
+      const scene = buildScene(sd, 1, 0.8);
+      assert.equal(effects(scene, 'shield')[0].botId, 'bot-1');
+      assert.equal(bot(scene, 'bot-1').shieldActive, true);
+    });
+
+    it('le bouclier reste visible tant qu il est actif', () => {
+      assert.equal(bot(buildScene(sd, 1, 1), 'bot-1').shieldActive, true);
+      assert.equal(bot(buildScene(sd, 0, 1), 'bot-1').shieldActive, false);
+    });
+
+    it('snipe : tir à longue portée puis dégâts et absorption du bouclier', () => {
+      const shot = effects(buildScene(sd, 2, 0.25), 'snipe')[0];
+      assert.equal(shot.attackerId, 'bot-2');
+      assert.equal(shot.targetId, 'bot-1');
+
+      const hit = buildScene(sd, 2, 0.75);
+      assert.equal(effects(hit, 'damage')[0].text, '-15');
+      assert.equal(effects(hit, 'shieldBlock')[0].text, '🛡 15');
+      // Le bouclier tombe à l'impact.
+      assert.equal(bot(hit, 'bot-1').shieldActive, false);
+      assert.equal(bot(buildScene(sd, 2, 0.25), 'bot-1').shieldActive, true);
+    });
+
+    it('charge : traînée de déplacement sur toute la course', () => {
+      const charge = effects(buildScene(sd, 4, 0.3), 'charge')[0];
+      assert.equal(charge.botId, 'bot-1');
+      assert.deepEqual(charge.from, { x: 0, y: 0 });
+      assert.deepEqual(charge.to, { x: 2, y: 0 });
+    });
+  });
+
+  describe('journal de combat', () => {
+    it('alerte détaillée pour l activation de la mort subite', () => {
+      const text = describeFrame(sd, sd.frames[3]);
+      assert.match(text, /mort subite/i);
+      assert.match(text, /2 obstacles détruits/);
+      assert.match(text, /zone/i);
+      assert.match(text, /Alpha -15 PV/);
+      assert.match(text, /Omega -15 PV/);
+    });
+
+    it('élimination par la zone', () => {
+      assert.match(describeFrame(sd, sd.frames[6]), /Omega est éliminé par la zone/);
+    });
+
+    it('décrit les compétences', () => {
+      assert.match(describeFrame(sd, sd.frames[1]), /Alpha active son bouclier/);
+      const snipe = describeFrame(sd, sd.frames[2]);
+      assert.match(snipe, /Omega tire à longue portée sur Alpha : -15 PV/);
+      assert.match(snipe, /15 absorbés par le bouclier/);
+      assert.match(describeFrame(sd, sd.frames[4]), /Alpha charge de 2 cases/);
+    });
+
+    it('signale l absorption du bouclier sur une attaque classique', () => {
+      const frame = {
+        index: 9,
+        botId: 'bot-2',
+        success: true,
+        action: { type: 'ATTACK' },
+        result: {},
+        bots: sd.frames[1].bots,
+        events: [
+          {
+            type: 'ATTACK_RESOLVED',
+            attackerId: 'bot-2',
+            targetId: 'bot-1',
+            damage: 10,
+            shieldAbsorbed: 10,
+            remainingHp: 140,
+          },
+        ],
+      };
+      assert.match(describeFrame(sd, frame), /10 absorbés par le bouclier/);
     });
   });
 });

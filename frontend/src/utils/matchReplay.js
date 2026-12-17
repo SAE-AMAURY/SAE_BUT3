@@ -7,6 +7,10 @@
  * - frame : état de l'arène après UNE action (step). La frame 0 est l'état initial.
  * - tour  : suite d'actions consécutives d'un même bot dans un même round
  *           (un bot enchaîne plusieurs actions tant qu'il lui reste des PA).
+ *
+ * Mort subite (#59, v1-contracts.md §4.2) : les événements d'arène d'un round
+ * (`round.environmentEvents`) deviennent une frame `environment` placée avant
+ * les actions du round. Chaque frame porte l'état de l'arène (`arena`).
  */
 
 function fail(message) {
@@ -87,7 +91,63 @@ function initialBotStates(botsMeta) {
     position: b.initialPosition ? { ...b.initialPosition } : null,
     direction: b.initialDirection || 'EAST',
     isAlive: true,
+    shieldActive: false,
   }));
+}
+
+function fullZone(width, height) {
+  return { minX: 0, maxX: width - 1, minY: 0, maxY: height - 1 };
+}
+
+const sameCell = (a, b) => a.x === b.x && a.y === b.y;
+
+/** Applique les événements d'arène d'un round à l'état précédent. */
+function nextArena(previous, round, events, startRound, grid) {
+  let obstacles = previous.obstacles;
+  for (const event of events) {
+    if (event.type === 'OBSTACLES_CLEARED') obstacles = [];
+    if (event.type === 'OBSTACLE_REMOVED') {
+      obstacles = obstacles.filter((o) => !sameCell(o, event));
+    }
+  }
+  if (round.obstaclesActive === false) obstacles = [];
+
+  const safeZone = isObject(round.safeZone)
+    ? { ...round.safeZone }
+    : previous.safeZone;
+  const zoneReduced =
+    safeZone.minX > 0 ||
+    safeZone.minY > 0 ||
+    safeZone.maxX < grid.width - 1 ||
+    safeZone.maxY < grid.height - 1;
+  const suddenDeathActive =
+    previous.suddenDeathActive ||
+    (startRound !== null && round.roundNumber >= startRound) ||
+    events.some((e) => e.type === 'SUDDEN_DEATH_ACTIVATED') ||
+    zoneReduced;
+
+  return {
+    suddenDeathActive,
+    obstaclesActive: round.obstaclesActive !== false,
+    safeZone,
+    obstacles,
+  };
+}
+
+/** PV et éliminations causés par la zone (événements sans snapshot). */
+function applyEnvironment(previousBots, events) {
+  return previousBots.map((prev) => {
+    const bot = clone(prev);
+    for (const event of events) {
+      if (event.botId !== bot.id) continue;
+      if (event.type === 'ZONE_DAMAGE' && Number.isFinite(event.remainingHp)) {
+        bot.hp = event.remainingHp;
+        if (bot.hp <= 0) bot.isAlive = false;
+      }
+      if (event.type === 'BOT_ELIMINATED') bot.isAlive = false;
+    }
+    return bot;
+  });
 }
 
 /** Applique le snapshot d'une action sur l'état précédent (bots absents conservés). */
@@ -102,6 +162,7 @@ function applySnapshot(previousBots, snapshot = []) {
       position: snap.position ? { ...snap.position } : clone(prev.position),
       direction: snap.direction ?? prev.direction,
       isAlive: snap.isAlive ?? prev.isAlive,
+      shieldActive: snap.shieldActive ?? prev.shieldActive ?? false,
     };
   });
 }
@@ -114,7 +175,8 @@ function applySnapshot(previousBots, snapshot = []) {
  *   matchId: string, date: string|null, maxRounds: number|null,
  *   grid: { width: number, height: number, obstacles: Array<{x:number,y:number}> },
  *   bots: Array<Object>,
- *   frames: Array<{ index, step, round, turn, botId, action, result, success, events, bots }>,
+ *   suddenDeath: Object|null,
+ *   frames: Array<{ index, kind, step, round, turn, botId, action, result, success, events, bots, arena }>,
  *   turns: Array<{ index, round, botId, firstFrame, lastFrame }>,
  *   result: Object|null
  * }}
@@ -125,17 +187,29 @@ export function parseMatchLog(input) {
   validate(log);
 
   const { metadata } = log;
-  const actions = [...log.rounds]
-    .sort((a, b) => a.roundNumber - b.roundNumber)
-    .flatMap((round) =>
-      [...round.turns]
-        .sort((a, b) => a.step - b.step)
-        .map((turn) => ({ round: round.roundNumber, ...turn }))
-    );
+  const grid = {
+    width: metadata.grid?.width ?? 10,
+    height: metadata.grid?.height ?? 10,
+    obstacles: metadata.grid?.obstacles ?? [],
+  };
+  const suddenDeath = isObject(metadata.suddenDeath)
+    ? { ...metadata.suddenDeath }
+    : null;
+  const startRound = Number.isFinite(suddenDeath?.startRound)
+    ? suddenDeath.startRound
+    : null;
+
+  let arena = {
+    suddenDeathActive: false,
+    obstaclesActive: true,
+    safeZone: fullZone(grid.width, grid.height),
+    obstacles: grid.obstacles.map((o) => ({ x: o.x, y: o.y })),
+  };
 
   const frames = [
     {
       index: 0,
+      kind: 'start',
       step: 0,
       round: 0,
       turn: -1,
@@ -145,52 +219,79 @@ export function parseMatchLog(input) {
       success: true,
       events: [],
       bots: initialBotStates(metadata.bots),
+      arena: clone(arena),
     },
   ];
   const turns = [];
+  const rounds = [...log.rounds].sort((a, b) => a.roundNumber - b.roundNumber);
 
-  for (const entry of actions) {
-    const index = frames.length;
-    const lastTurn = turns.at(-1);
-    if (
-      !lastTurn ||
-      lastTurn.botId !== entry.botId ||
-      lastTurn.round !== entry.round
-    ) {
-      turns.push({
-        index: turns.length,
-        round: entry.round,
-        botId: entry.botId,
-        firstFrame: index,
-        lastFrame: index,
+  for (const round of rounds) {
+    const envEvents = Array.isArray(round.environmentEvents)
+      ? round.environmentEvents
+      : [];
+    arena = nextArena(arena, round, envEvents, startRound, grid);
+
+    if (envEvents.length > 0) {
+      const previous = frames.at(-1);
+      frames.push({
+        index: frames.length,
+        kind: 'environment',
+        step: previous.step,
+        round: round.roundNumber,
+        turn: previous.turn,
+        botId: null,
+        action: null,
+        result: null,
+        success: true,
+        events: envEvents,
+        bots: applyEnvironment(previous.bots, envEvents),
+        arena: clone(arena),
       });
-    } else {
-      lastTurn.lastFrame = index;
     }
 
-    frames.push({
-      index,
-      step: entry.step,
-      round: entry.round,
-      turn: turns.length - 1,
-      botId: entry.botId,
-      action: entry.action ?? {},
-      result: entry.result ?? {},
-      success: entry.result?.success === true,
-      events: entry.events ?? [],
-      bots: applySnapshot(frames[index - 1].bots, entry.snapshot),
-    });
+    const roundTurns = [...round.turns].sort((a, b) => a.step - b.step);
+    for (const entry of roundTurns) {
+      const index = frames.length;
+      const lastTurn = turns.at(-1);
+      if (
+        !lastTurn ||
+        lastTurn.botId !== entry.botId ||
+        lastTurn.round !== round.roundNumber
+      ) {
+        turns.push({
+          index: turns.length,
+          round: round.roundNumber,
+          botId: entry.botId,
+          firstFrame: index,
+          lastFrame: index,
+        });
+      } else {
+        lastTurn.lastFrame = index;
+      }
+
+      frames.push({
+        index,
+        kind: 'action',
+        step: entry.step,
+        round: round.roundNumber,
+        turn: turns.length - 1,
+        botId: entry.botId,
+        action: entry.action ?? {},
+        result: entry.result ?? {},
+        success: entry.result?.success === true,
+        events: entry.events ?? [],
+        bots: applySnapshot(frames[index - 1].bots, entry.snapshot),
+        arena: clone(arena),
+      });
+    }
   }
 
   return {
     matchId: metadata.matchId ?? null,
     date: metadata.date ?? null,
     maxRounds: metadata.maxRounds ?? null,
-    grid: {
-      width: metadata.grid?.width ?? 10,
-      height: metadata.grid?.height ?? 10,
-      obstacles: metadata.grid?.obstacles ?? [],
-    },
+    suddenDeath,
+    grid,
     bots: metadata.bots,
     frames,
     turns,

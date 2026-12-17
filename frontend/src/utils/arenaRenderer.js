@@ -1,11 +1,17 @@
 /**
- * Rendu Canvas de l'arène (issues #36 et #41). Ne contient que du dessin :
+ * Rendu Canvas de l'arène (issues #36, #41 et #59). Ne contient que du dessin :
  * toute la logique d'animation vient de buildScene (replayScene.js).
  */
 import { cellCenter, computeLayout } from './replayScene.js';
 
 export const BOT_COLORS = ['#2CCED2', '#F38071', '#F5B95B', '#F69495'];
 export const DEFAULT_GRID = { width: 16, height: 9, obstacles: [] };
+/** Mort subite (#59) : voile des cases hors zone et contour de la zone sûre. */
+export const DANGER_COLOR = '#E5484D';
+export const SAFE_ZONE_COLOR = '#F5B95B';
+/** Compétences (#59) : bouclier du Tank et tir du Sniper. */
+export const SHIELD_COLOR = '#7DD3FC';
+export const SNIPE_COLOR = '#F69495';
 
 const COLORS = {
   outside: '#222A31',
@@ -36,7 +42,7 @@ const ANGLES = {
 export const botColor = (slot) =>
   BOT_COLORS[(slot >= 0 ? slot : 0) % BOT_COLORS.length];
 
-function drawGrid(ctx, layout, grid) {
+function drawGrid(ctx, layout, obstacles) {
   const { offsetX, offsetY, cellSize, cols, rows } = layout;
   const w = cols * cellSize;
   const h = rows * cellSize;
@@ -61,13 +67,64 @@ function drawGrid(ctx, layout, grid) {
   lines(1, COLORS.line, 1);
   lines(5, COLORS.majorLine, 1.5);
 
-  for (const obstacle of grid.obstacles ?? []) {
+  for (const obstacle of obstacles) {
     drawObstacle(ctx, layout, obstacle);
   }
 }
 
+/** Mort subite : voile rouge hachuré sur chaque case hors de la zone sûre. */
+function drawDangerZone(ctx, layout, arena) {
+  if (!arena?.suddenDeathActive) return;
+  const { offsetX, offsetY, cellSize } = layout;
+
+  ctx.save();
+  ctx.globalAlpha = 0.28 * (arena.dangerOpacity ?? 1);
+  ctx.fillStyle = DANGER_COLOR;
+  for (const { x, y } of arena.dangerCells) {
+    ctx.fillRect(
+      offsetX + x * cellSize,
+      offsetY + y * cellSize,
+      cellSize,
+      cellSize
+    );
+  }
+
+  ctx.globalAlpha = 0.5 * (arena.dangerOpacity ?? 1);
+  ctx.strokeStyle = DANGER_COLOR;
+  ctx.lineWidth = Math.max(1, cellSize * 0.03);
+  ctx.beginPath();
+  const gap = cellSize / 3;
+  for (const { x, y } of arena.dangerCells) {
+    const left = offsetX + x * cellSize;
+    const top = offsetY + y * cellSize;
+    for (let d = gap; d < cellSize * 2; d += gap) {
+      const a = Math.min(d, cellSize);
+      const b = Math.max(0, d - cellSize);
+      ctx.moveTo(left + a, top + b);
+      ctx.lineTo(left + b, top + a);
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
+
+  if (arena.safeZone) {
+    const { minX, maxX, minY, maxY } = arena.safeZone;
+    ctx.save();
+    ctx.strokeStyle = SAFE_ZONE_COLOR;
+    ctx.lineWidth = Math.max(2, cellSize * 0.05);
+    ctx.setLineDash([cellSize * 0.2, cellSize * 0.12]);
+    ctx.strokeRect(
+      offsetX + minX * cellSize,
+      offsetY + minY * cellSize,
+      (maxX - minX + 1) * cellSize,
+      (maxY - minY + 1) * cellSize
+    );
+    ctx.restore();
+  }
+}
+
 /** Case bloquante (#41) : bloc plein, contour et hachures diagonales. */
-function drawObstacle(ctx, layout, { x, y }) {
+function drawObstacle(ctx, layout, { x, y, alpha = 1 }) {
   const { offsetX, offsetY, cellSize } = layout;
   const inset = cellSize * 0.08;
   const left = offsetX + x * cellSize + inset;
@@ -75,6 +132,7 @@ function drawObstacle(ctx, layout, { x, y }) {
   const size = cellSize - inset * 2;
 
   ctx.save();
+  ctx.globalAlpha = alpha;
   ctx.fillStyle = COLORS.obstacle;
   ctx.fillRect(left, top, size, size);
 
@@ -92,9 +150,12 @@ function drawObstacle(ctx, layout, { x, y }) {
   ctx.stroke();
   ctx.restore();
 
+  ctx.save();
+  ctx.globalAlpha = alpha;
   ctx.strokeStyle = COLORS.obstacleEdge;
   ctx.lineWidth = Math.max(1, cellSize * 0.03);
   ctx.strokeRect(left, top, size, size);
+  ctx.restore();
 }
 
 function drawBot(ctx, layout, bot) {
@@ -113,6 +174,18 @@ function drawBot(ctx, layout, bot) {
     ctx.arc(x, y, radius * 1.4, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
+  }
+
+  // Bouclier actif (Tank) : halo bleu autour du bot.
+  if (bot.shieldActive && bot.isAlive) {
+    ctx.strokeStyle = SHIELD_COLOR;
+    ctx.lineWidth = Math.max(2, layout.cellSize * 0.06);
+    ctx.shadowColor = SHIELD_COLOR;
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.arc(x, y, radius * 1.25, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
   }
 
   ctx.fillStyle = color;
@@ -163,6 +236,48 @@ function drawEffects(ctx, layout, scene) {
   const posOf = (id) => scene.bots.find((b) => b.id === id);
 
   for (const effect of scene.effects) {
+    if (effect.type === 'banner') {
+      drawBanner(ctx, layout, effect);
+      continue;
+    }
+
+    if (effect.type === 'snipe') {
+      const from = posOf(effect.attackerId);
+      const to = posOf(effect.targetId);
+      if (!from || !to) continue;
+      const a = cellCenter(layout, from);
+      const b = cellCenter(layout, to);
+      ctx.save();
+      ctx.strokeStyle = SNIPE_COLOR;
+      ctx.globalAlpha = 0.9 - 0.5 * effect.t;
+      ctx.lineWidth = Math.max(2, layout.cellSize * 0.04);
+      ctx.shadowColor = SNIPE_COLOR;
+      ctx.shadowBlur = 14;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(a.x + (b.x - a.x) * effect.t, a.y + (b.y - a.y) * effect.t);
+      ctx.stroke();
+      ctx.restore();
+      continue;
+    }
+
+    if (effect.type === 'charge') {
+      if (!effect.from || !effect.to) continue;
+      const a = cellCenter(layout, effect.from);
+      const b = cellCenter(layout, effect.to);
+      ctx.save();
+      ctx.strokeStyle = COLORS.projectile;
+      ctx.globalAlpha = 0.6 * (1 - effect.t);
+      ctx.lineWidth = layout.cellSize * 0.25;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      ctx.restore();
+      continue;
+    }
+
     if (effect.type === 'projectile') {
       const from = posOf(effect.attackerId);
       const to = posOf(effect.targetId);
@@ -212,6 +327,34 @@ function drawEffects(ctx, layout, scene) {
         COLORS.failure,
         effect.t
       );
+    } else if (effect.type === 'zoneDamage') {
+      drawFloatingText(
+        ctx,
+        layout,
+        target,
+        `${effect.text} ☠`,
+        DANGER_COLOR,
+        effect.t
+      );
+    } else if (effect.type === 'shieldBlock') {
+      drawFloatingText(
+        ctx,
+        layout,
+        { x: target.x, y: target.y + 0.45 },
+        effect.text,
+        SHIELD_COLOR,
+        effect.t
+      );
+    } else if (effect.type === 'shield') {
+      const { x, y } = cellCenter(layout, target);
+      ctx.save();
+      ctx.globalAlpha = 1 - effect.t;
+      ctx.strokeStyle = SHIELD_COLOR;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(x, y, layout.cellSize * (0.35 + 0.3 * effect.t), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
     } else if (effect.type === 'pass') {
       drawFloatingText(ctx, layout, target, effect.text, COLORS.info, effect.t);
     } else if (effect.type === 'elimination') {
@@ -228,6 +371,32 @@ function drawEffects(ctx, layout, scene) {
   }
 }
 
+/** Bandeau « MORT SUBITE » au centre du plateau. */
+function drawBanner(ctx, layout, effect) {
+  const width = layout.cols * layout.cellSize;
+  const height = layout.rows * layout.cellSize;
+  const fontSize = Math.max(18, layout.cellSize * 0.5);
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, (1 - effect.t) * 2);
+  ctx.fillStyle = COLORS.outside;
+  ctx.fillRect(
+    layout.offsetX,
+    layout.offsetY + height / 2 - fontSize,
+    width,
+    fontSize * 2
+  );
+  ctx.fillStyle = DANGER_COLOR;
+  ctx.font = `900 ${fontSize}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(
+    effect.text,
+    layout.offsetX + width / 2,
+    layout.offsetY + height / 2
+  );
+  ctx.restore();
+}
+
 /**
  * Dessine le plateau complet.
  * @param {CanvasRenderingContext2D} ctx
@@ -242,9 +411,11 @@ export function drawArena(ctx, width, height, grid, scene) {
 
   ctx.fillStyle = COLORS.outside;
   ctx.fillRect(0, 0, width, height);
-  drawGrid(ctx, layout, activeGrid);
+  // Obstacles de la scène (détruits par la mort subite) sinon ceux de la grille.
+  drawGrid(ctx, layout, scene?.arena?.obstacles ?? activeGrid.obstacles ?? []);
 
   if (!scene) return;
+  drawDangerZone(ctx, layout, scene.arena);
   // Bots éliminés dessous, bot actif au-dessus.
   const ordered = [...scene.bots].sort(
     (a, b) => a.isAlive - b.isAlive || a.isActive - b.isActive

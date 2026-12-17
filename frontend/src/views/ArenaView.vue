@@ -653,7 +653,13 @@ async function handleSaveCode() {
               v-for="entry in journal"
               :key="entry.key"
               class="flex gap-2 leading-relaxed"
-              :class="entry.failed ? 'text-arena-pink' : ''"
+              :class="
+                entry.alert
+                  ? 'text-arena-coral font-semibold'
+                  : entry.failed
+                    ? 'text-arena-pink'
+                    : ''
+              "
             >
               <span class="text-arena-primary select-none shrink-0"
                 >[{{ entry.label }}]</span
