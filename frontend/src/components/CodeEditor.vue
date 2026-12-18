@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
-import * as monaco from 'monaco-editor';
+import * as monaco from '../utils/monaco.js';
 
 self.MonacoEnvironment = {
   getWorker: () =>

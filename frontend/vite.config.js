@@ -13,6 +13,15 @@ export default defineConfig({
       ),
     },
   },
+  build: {
+    // Le cœur de Monaco (~3,9 Mo, ~1 Mo gzip) ne se découpe pas davantage. Il
+    // est chargé à la demande, seulement par l'arène et le match (#68).
+    chunkSizeWarningLimit: 4096,
+    rolldownOptions: {
+      // Mesure de durée des plugins : informative, pas un défaut du build.
+      checks: { bundlerTimings: false },
+    },
+  },
   server: {
     proxy: {
       '/auth': 'http://localhost:3000',
