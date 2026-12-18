@@ -7,6 +7,7 @@ import ClassSelectView from '../views/ClassSelectView.vue';
 import MatchView from '../views/MatchView.vue';
 import LeaderboardView from '../views/LeaderboardView.vue';
 import ComingSoonView from '../views/ComingSoonView.vue';
+import ProfileView from '../views/ProfileView.vue';
 import { isTokenValid, useAuth } from '../composables/useAuth.js';
 
 const routes = [
@@ -46,15 +47,9 @@ const routes = [
     meta: { requiresAuth: true },
   },
   {
-    // Page provisoire, remplacée par la vue profil (#63).
     path: '/profile',
     name: 'Profile',
-    component: ComingSoonView,
-    props: {
-      title: 'Profil',
-      description:
-        'Vous y retrouverez votre ELO, vos statistiques et l’historique de vos matchs.',
-    },
+    component: ProfileView,
     meta: { requiresAuth: true },
   },
   {

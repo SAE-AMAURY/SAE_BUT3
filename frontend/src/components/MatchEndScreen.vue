@@ -153,10 +153,10 @@ const OUTCOME_STYLES = {
         ⚔ Rejouer
       </button>
       <RouterLink
-        to="/classes"
+        to="/profile"
         class="px-5 py-2.5 rounded-lg font-semibold text-sm bg-arena-bg hover:bg-arena-surface text-slate-200 border border-arena-soft/20 transition-colors"
       >
-        Voir mes classes
+        Voir mon profil
       </RouterLink>
       <RouterLink
         to="/arena"

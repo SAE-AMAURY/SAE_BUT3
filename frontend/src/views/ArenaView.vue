@@ -5,6 +5,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router';
 import MatchmakingModal from '../components/MatchmakingModal.vue';
 import { useClasses } from '../composables/useClasses.js';
 import { useMatchmaking } from '../composables/useMatchmaking.js';
+import { useMatchReplay } from '../composables/useMatchReplay.js';
 import { useSocket } from '../composables/useSocket.js';
 import { useScripts } from '../composables/useScripts.js';
 import { useReplayPlayer } from '../composables/useReplayPlayer.js';
@@ -89,8 +90,26 @@ const {
   previousTurn,
 } = useReplayPlayer();
 
-// Match de démo affiché tant qu'aucun entraînement solo n'a été lancé.
-load(demoReplay);
+/** Charge un log et lance la lecture (replay d'un match passé, #63). */
+function loadAndPlay(log) {
+  const ok = load(log);
+  if (ok && !isPlaying.value) toggle();
+  return ok;
+}
+
+// Replay d'un match passé depuis le profil : /arena?match=12&round=2 (#63).
+const matchReplay = useMatchReplay({
+  load: loadAndPlay,
+  onExit: () => load(demoReplay),
+});
+const ROUND_OUTCOME_LABELS = {
+  won: 'gagnée',
+  lost: 'perdue',
+  draw: 'nulle',
+};
+
+// Match de démo affiché tant qu'aucun entraînement solo ni replay n'est lancé.
+if (!matchReplay.active.value) load(demoReplay);
 
 const grid = computed(() => replay.value?.grid ?? DEFAULT_GRID);
 const totalActions = computed(() =>
@@ -293,6 +312,74 @@ async function handleSaveCode() {
       @cancel="cancelQueue"
       @retry="retryQueue"
     />
+
+    <!-- Replay d'un match passé (#63) -->
+    <section
+      v-if="matchReplay.active.value"
+      id="match-replay-banner"
+      aria-label="Replay d'un match passé"
+      class="rounded-xl border border-arena-primary/40 bg-arena-primary/10 px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3"
+    >
+      <div class="text-sm">
+        <p class="font-bold text-white">
+          Replay du match #{{ matchReplay.matchId.value }}
+          <template v-if="matchReplay.current.value">
+            · Manche {{ matchReplay.current.value.roundNumber }}
+            <span class="font-normal text-arena-soft"
+              >({{
+                ROUND_OUTCOME_LABELS[matchReplay.current.value.outcome]
+              }})</span
+            >
+          </template>
+        </p>
+        <p
+          v-if="matchReplay.loading.value"
+          class="text-xs text-arena-soft"
+          aria-live="polite"
+        >
+          Chargement des manches…
+        </p>
+        <p
+          v-else-if="matchReplay.error.value"
+          role="alert"
+          class="text-xs text-arena-pink"
+        >
+          {{ matchReplay.error.value }}
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          v-for="round in matchReplay.rounds.value"
+          :key="round.roundNumber"
+          type="button"
+          class="px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors"
+          :class="
+            round.roundNumber === matchReplay.current.value?.roundNumber
+              ? 'bg-arena-primary text-arena-bg border-arena-primary'
+              : 'bg-arena-deep text-slate-200 border-arena-soft/20 hover:bg-arena-surface'
+          "
+          :aria-pressed="
+            round.roundNumber === matchReplay.current.value?.roundNumber
+          "
+          @click="matchReplay.selectRound(round.roundNumber)"
+        >
+          Manche {{ round.roundNumber }}
+        </button>
+        <RouterLink
+          to="/profile"
+          class="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-200 bg-arena-deep hover:bg-arena-surface border border-arena-soft/20 transition-colors"
+        >
+          ← Profil
+        </RouterLink>
+        <button
+          type="button"
+          class="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-200 bg-arena-deep hover:bg-arena-surface border border-arena-soft/20 transition-colors"
+          @click="matchReplay.exit"
+        >
+          Quitter le replay
+        </button>
+      </div>
+    </section>
 
     <!-- Arena Grid Layout -->
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
