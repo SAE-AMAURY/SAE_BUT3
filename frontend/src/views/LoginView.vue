@@ -54,9 +54,9 @@ async function handleLogin() {
         >
           &gt;_
         </div>
-        <h2 class="text-2xl font-bold tracking-tight text-white">
+        <h1 class="text-2xl font-bold tracking-tight text-white">
           Connexion &agrave; CodeArena
-        </h2>
+        </h1>
         <p class="text-sm text-arena-soft/80">
           Entrez vos identifiants pour acc&eacute;der &agrave; votre poste de
           pilotage
@@ -67,18 +67,20 @@ async function handleLogin() {
       <div
         v-if="errorMessage"
         id="login-error-alert"
+        role="alert"
         class="p-3.5 rounded-lg bg-arena-coral/10 border border-arena-coral/30 text-arena-pink text-sm flex items-center gap-2"
       >
-        <span class="font-bold">&#9888;</span>
+        <span class="font-bold" aria-hidden="true">&#9888;</span>
         <span>{{ errorMessage }}</span>
       </div>
 
       <div
         v-if="successMessage"
         id="login-success-alert"
+        role="status"
         class="p-3.5 rounded-lg bg-arena-primary/10 border border-arena-primary/30 text-arena-soft text-sm flex items-center gap-2"
       >
-        <span class="font-bold">&#10004;</span>
+        <span class="font-bold" aria-hidden="true">&#10004;</span>
         <span>{{ successMessage }}</span>
       </div>
 
@@ -96,8 +98,11 @@ async function handleLogin() {
             v-model="identifier"
             type="text"
             required
+            autocomplete="username"
+            autocapitalize="off"
+            spellcheck="false"
             placeholder="testplayer ou pilote@codearena.io"
-            class="w-full px-4 py-2.5 rounded-lg bg-arena-bg border border-arena-soft/20 focus:border-arena-primary focus:ring-1 focus:ring-arena-primary text-white placeholder-arena-soft/50 text-sm outline-none transition-all"
+            class="w-full px-4 py-2.5 rounded-lg bg-arena-bg border border-arena-soft/20 focus:border-arena-primary focus:ring-1 focus:ring-arena-primary text-white placeholder-arena-soft/80 text-sm outline-none transition-all"
           />
         </div>
 
@@ -115,15 +120,16 @@ async function handleLogin() {
             v-model="password"
             type="password"
             required
+            autocomplete="current-password"
             placeholder="&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;"
-            class="w-full px-4 py-2.5 rounded-lg bg-arena-bg border border-arena-soft/20 focus:border-arena-primary focus:ring-1 focus:ring-arena-primary text-white placeholder-arena-soft/50 text-sm outline-none transition-all"
+            class="w-full px-4 py-2.5 rounded-lg bg-arena-bg border border-arena-soft/20 focus:border-arena-primary focus:ring-1 focus:ring-arena-primary text-white placeholder-arena-soft/80 text-sm outline-none transition-all"
           />
         </div>
 
         <button
           id="btn-login-submit"
           type="submit"
-          :disabled="isLoading"
+          :disabled="isLoading || Boolean(successMessage)"
           class="w-full py-3 px-4 rounded-lg font-semibold text-arena-bg bg-gradient-to-r from-arena-primary to-arena-soft hover:from-arena-soft hover:to-arena-primary disabled:opacity-50 transition-all shadow-lg shadow-arena-primary/20"
         >
           {{ isLoading ? 'Connexion en cours...' : 'Se connecter' }}

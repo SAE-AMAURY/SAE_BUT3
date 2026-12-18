@@ -1,5 +1,9 @@
 <script setup>
 import { RouterLink } from 'vue-router';
+import { useAuth } from '../composables/useAuth.js';
+
+// Un joueur déjà connecté n'a plus besoin du bouton d'inscription (#68).
+const { currentUser } = useAuth();
 </script>
 
 <template>
@@ -13,6 +17,7 @@ import { RouterLink } from 'vue-router';
       >
         <span
           class="w-2 h-2 rounded-full bg-arena-primary animate-pulse"
+          aria-hidden="true"
         ></span>
         Saison 1 &bull; Ar&egrave;ne Tactique 2D
       </div>
@@ -42,11 +47,20 @@ import { RouterLink } from 'vue-router';
           Entrer dans l'Ar&egrave;ne
         </RouterLink>
         <RouterLink
+          v-if="!currentUser"
           to="/register"
           id="hero-cta-register"
           class="px-6 py-3 rounded-lg font-semibold text-white bg-arena-deep/80 hover:bg-arena-surface/80 border border-arena-soft/20 hover:border-arena-soft/40 transition-all"
         >
           Cr&eacute;er un compte
+        </RouterLink>
+        <RouterLink
+          v-else
+          to="/missions"
+          id="hero-cta-missions"
+          class="px-6 py-3 rounded-lg font-semibold text-white bg-arena-deep/80 hover:bg-arena-surface/80 border border-arena-soft/20 hover:border-arena-soft/40 transition-all"
+        >
+          Voir mes missions
         </RouterLink>
       </div>
     </div>
@@ -58,12 +72,13 @@ import { RouterLink } from 'vue-router';
       >
         <div
           class="w-12 h-12 rounded-lg bg-arena-primary/10 border border-arena-primary/30 flex items-center justify-center text-arena-primary font-bold text-xl mb-4 group-hover:scale-110 transition-transform"
+          aria-hidden="true"
         >
           &#9876;
         </div>
-        <h3 class="text-xl font-bold text-white mb-2">
+        <h2 class="text-xl font-bold text-white mb-2">
           3 Classes Strat&eacute;giques
-        </h3>
+        </h2>
         <p class="text-arena-soft/80 text-sm leading-relaxed">
           Guerrier &eacute;quilibr&eacute;, Tank r&eacute;sistant avec bouclier
           lourd, ou Sniper &agrave; longue port&eacute;e. Chaque unit&eacute;
@@ -76,12 +91,13 @@ import { RouterLink } from 'vue-router';
       >
         <div
           class="w-12 h-12 rounded-lg bg-arena-amber/10 border border-arena-amber/30 flex items-center justify-center text-arena-amber font-bold text-xl mb-4 group-hover:scale-110 transition-transform"
+          aria-hidden="true"
         >
           &#9881;
         </div>
-        <h3 class="text-xl font-bold text-white mb-2">
+        <h2 class="text-xl font-bold text-white mb-2">
           Ex&eacute;cution Sandbox&eacute;e
-        </h3>
+        </h2>
         <p class="text-arena-soft/80 text-sm leading-relaxed">
           Vos scripts tournent dans des environnements Docker herm&eacute;tiques
           sans r&eacute;seau, avec des quotas stricts de CPU et de
@@ -94,12 +110,13 @@ import { RouterLink } from 'vue-router';
       >
         <div
           class="w-12 h-12 rounded-lg bg-arena-pink/10 border border-arena-pink/30 flex items-center justify-center text-arena-pink font-bold text-xl mb-4 group-hover:scale-110 transition-transform"
+          aria-hidden="true"
         >
           &#127942;
         </div>
-        <h3 class="text-xl font-bold text-white mb-2">
+        <h2 class="text-xl font-bold text-white mb-2">
           Progression &amp; D&eacute;blocages
-        </h3>
+        </h2>
         <p class="text-arena-soft/80 text-sm leading-relaxed">
           Accomplissez les missions du mode solo pour d&eacute;bloquer de
           nouvelles classes de robots et affronter les autres joueurs en match
