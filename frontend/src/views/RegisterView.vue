@@ -34,7 +34,7 @@ async function handleRegister() {
   const usernameRegex = /^[a-zA-Z0-9_-]{3,30}$/;
   if (!usernameRegex.test(cleanUsername)) {
     errorMessage.value =
-      'Le nom d’utilisateur doit comporter entre 3 et 30 caractères alphanumériques (tirets autorisés).';
+      'Le nom d’utilisateur doit comporter entre 3 et 30 caractères : lettres, chiffres, tirets (-) ou tirets bas (_).';
     return;
   }
 
@@ -87,9 +87,9 @@ async function handleRegister() {
         >
           &#128737;
         </div>
-        <h2 class="text-2xl font-bold tracking-tight text-white">
+        <h1 class="text-2xl font-bold tracking-tight text-white">
           Cr&eacute;er un compte Pilote
-        </h2>
+        </h1>
         <p class="text-sm text-arena-soft/80">
           Rejoignez l'ar&egrave;ne et commencez &agrave; coder vos bots de
           combat
@@ -100,18 +100,20 @@ async function handleRegister() {
       <div
         v-if="errorMessage"
         id="register-error-alert"
+        role="alert"
         class="p-3.5 rounded-lg bg-arena-coral/10 border border-arena-coral/30 text-arena-pink text-sm flex items-center gap-2"
       >
-        <span class="font-bold">&#9888;</span>
+        <span class="font-bold" aria-hidden="true">&#9888;</span>
         <span>{{ errorMessage }}</span>
       </div>
 
       <div
         v-if="successMessage"
         id="register-success-alert"
+        role="status"
         class="p-3.5 rounded-lg bg-arena-primary/10 border border-arena-primary/30 text-arena-soft text-sm flex items-center gap-2"
       >
-        <span class="font-bold">&#10004;</span>
+        <span class="font-bold" aria-hidden="true">&#10004;</span>
         <span>{{ successMessage }}</span>
       </div>
 
@@ -129,8 +131,11 @@ async function handleRegister() {
             v-model="username"
             type="text"
             required
+            autocomplete="username"
+            autocapitalize="off"
+            spellcheck="false"
             placeholder="CyberPilot42"
-            class="w-full px-4 py-2.5 rounded-lg bg-arena-bg border border-arena-soft/20 focus:border-arena-primary focus:ring-1 focus:ring-arena-primary text-white placeholder-arena-soft/50 text-sm outline-none transition-all"
+            class="w-full px-4 py-2.5 rounded-lg bg-arena-bg border border-arena-soft/20 focus:border-arena-primary focus:ring-1 focus:ring-arena-primary text-white placeholder-arena-soft/80 text-sm outline-none transition-all"
           />
         </div>
 
@@ -146,8 +151,9 @@ async function handleRegister() {
             v-model="email"
             type="email"
             required
+            autocomplete="email"
             placeholder="pilote@codearena.io"
-            class="w-full px-4 py-2.5 rounded-lg bg-arena-bg border border-arena-soft/20 focus:border-arena-primary focus:ring-1 focus:ring-arena-primary text-white placeholder-arena-soft/50 text-sm outline-none transition-all"
+            class="w-full px-4 py-2.5 rounded-lg bg-arena-bg border border-arena-soft/20 focus:border-arena-primary focus:ring-1 focus:ring-arena-primary text-white placeholder-arena-soft/80 text-sm outline-none transition-all"
           />
         </div>
 
@@ -163,8 +169,9 @@ async function handleRegister() {
             v-model="password"
             type="password"
             required
+            autocomplete="new-password"
             placeholder="Minimum 6 caractères"
-            class="w-full px-4 py-2.5 rounded-lg bg-arena-bg border border-arena-soft/20 focus:border-arena-primary focus:ring-1 focus:ring-arena-primary text-white placeholder-arena-soft/50 text-sm outline-none transition-all"
+            class="w-full px-4 py-2.5 rounded-lg bg-arena-bg border border-arena-soft/20 focus:border-arena-primary focus:ring-1 focus:ring-arena-primary text-white placeholder-arena-soft/80 text-sm outline-none transition-all"
           />
         </div>
 
@@ -180,15 +187,16 @@ async function handleRegister() {
             v-model="confirmPassword"
             type="password"
             required
+            autocomplete="new-password"
             placeholder="Confirmez votre mot de passe"
-            class="w-full px-4 py-2.5 rounded-lg bg-arena-bg border border-arena-soft/20 focus:border-arena-primary focus:ring-1 focus:ring-arena-primary text-white placeholder-arena-soft/50 text-sm outline-none transition-all"
+            class="w-full px-4 py-2.5 rounded-lg bg-arena-bg border border-arena-soft/20 focus:border-arena-primary focus:ring-1 focus:ring-arena-primary text-white placeholder-arena-soft/80 text-sm outline-none transition-all"
           />
         </div>
 
         <button
           id="btn-register-submit"
           type="submit"
-          :disabled="isLoading"
+          :disabled="isLoading || Boolean(successMessage)"
           class="w-full py-3 px-4 rounded-lg font-semibold text-arena-bg bg-gradient-to-r from-arena-primary to-arena-soft hover:from-arena-soft hover:to-arena-primary disabled:opacity-50 transition-all shadow-lg shadow-arena-primary/20 mt-2"
         >
           {{ isLoading ? 'Création du compte...' : "S'inscrire" }}

@@ -5,7 +5,7 @@
  * replay de la manche jouée et écran de fin de partie.
  * En adaptation (#54), l'éditeur reprend le script retenu à la manche précédente.
  */
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import CountdownTimer from '../components/CountdownTimer.vue';
 import MatchBanner from '../components/MatchBanner.vue';
@@ -18,9 +18,7 @@ import { DEFAULT_GRID, drawArena } from '../utils/arenaRenderer.js';
 import { STARTER_SCRIPT } from '../utils/botTemplates.js';
 import { MATCH_PHASE, canRestorePreviousCode } from '../utils/liveMatch.js';
 import { createTrainingApi } from '../utils/trainingApi.js';
-const CodeEditor = defineAsyncComponent(
-  () => import('../components/CodeEditor.vue')
-);
+import { LazyCodeEditor as CodeEditor } from '../components/LazyCodeEditor.js';
 
 const ARENA_WIDTH = 800;
 const ARENA_HEIGHT = 450;

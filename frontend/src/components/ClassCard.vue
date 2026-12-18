@@ -101,7 +101,7 @@ function choose() {
     <!-- Compétences -->
     <section class="mt-5 flex-1">
       <h3
-        class="text-[11px] font-bold uppercase tracking-widest text-arena-soft/70 mb-2"
+        class="text-[11px] font-bold uppercase tracking-widest text-arena-soft/80 mb-2"
       >
         Compétences
       </h3>
@@ -119,7 +119,7 @@ function choose() {
             {{ fn.apCost }} PA
           </span>
         </li>
-        <li v-if="!card.functions.length" class="text-xs text-arena-soft/60">
+        <li v-if="!card.functions.length" class="text-xs text-arena-soft/80">
           Aucune compétence déclarée.
         </li>
       </ul>

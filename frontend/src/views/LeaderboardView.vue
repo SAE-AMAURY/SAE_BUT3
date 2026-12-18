@@ -79,7 +79,7 @@ const updatedLabel = computed(() =>
       </div>
       <p
         v-if="updatedLabel"
-        class="text-xs text-arena-soft/70"
+        class="text-xs text-arena-soft/80"
         aria-live="polite"
       >
         Mis à jour à {{ updatedLabel }} · actualisation automatique
