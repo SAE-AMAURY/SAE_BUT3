@@ -290,6 +290,7 @@ const statTiles = computed(() => {
                   name: 'Arena',
                   query: { match: String(match.matchId), round: '1' },
                 }"
+                :aria-label="`Voir le replay du match contre ${match.opponentName}, ${match.dateLabel}`"
                 class="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-200 bg-arena-bg hover:bg-arena-surface border border-arena-soft/20 transition-colors whitespace-nowrap"
               >
                 ▶ Voir le replay

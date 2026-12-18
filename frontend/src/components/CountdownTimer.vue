@@ -142,7 +142,7 @@ const style = computed(() => STYLES[view.value?.level ?? ALERT_LEVEL.NORMAL]);
         ></div>
       </div>
     </template>
-    <p v-else class="text-xs text-arena-soft/70 font-mono">
+    <p v-else class="text-xs text-arena-soft/80 font-mono">
       En attente du chrono serveur…
     </p>
   </div>

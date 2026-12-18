@@ -1,6 +1,5 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { defineAsyncComponent } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import MatchmakingModal from '../components/MatchmakingModal.vue';
 import { useClasses } from '../composables/useClasses.js';
@@ -13,9 +12,7 @@ import { useTraining } from '../composables/useTraining.js';
 import { BOT_API_REFERENCE, STARTER_SCRIPT } from '../utils/botTemplates.js';
 import { DEFAULT_GRID, botColor, drawArena } from '../utils/arenaRenderer.js';
 import demoReplay from '../assets/replays/demo-match.json';
-const CodeEditor = defineAsyncComponent(
-  () => import('../components/CodeEditor.vue')
-);
+import { LazyCodeEditor as CodeEditor } from '../components/LazyCodeEditor.js';
 
 const { saveScript } = useScripts();
 const router = useRouter();
@@ -142,6 +139,12 @@ const replayControls = [
     action: nextTurn,
   },
 ];
+/** Largeur d'une jauge en %, bornée à [0, 100] même si PV < 0 ou max à 0. */
+function barPercent(value, max) {
+  if (!max) return 0;
+  return Math.min(100, Math.max(0, (value / max) * 100));
+}
+
 const statusLabel = computed(() => {
   if (isFinished.value) return 'Match terminé';
   if (isPlaying.value) return `Lecture en cours (x${speed.value})`;
@@ -523,6 +526,7 @@ async function handleSaveCode() {
           >
             <span>Monaco Editor</span>
             <span
+              role="status"
               :class="
                 saveState === 'error'
                   ? 'text-arena-pink'
@@ -552,7 +556,8 @@ async function handleSaveCode() {
               >
             </span>
             <span
-              class="text-arena-soft/70 text-xs transition-transform group-open:rotate-180"
+              class="text-arena-soft/80 text-xs transition-transform group-open:rotate-180"
+              aria-hidden="true"
               >▼</span
             >
           </summary>
@@ -569,7 +574,7 @@ async function handleSaveCode() {
             </p>
             <section v-for="section in BOT_API_REFERENCE" :key="section.title">
               <h3
-                class="text-[11px] font-bold uppercase tracking-widest text-arena-soft/70 mb-1.5"
+                class="text-[11px] font-bold uppercase tracking-widest text-arena-soft/80 mb-1.5"
               >
                 {{ section.title }}
               </h3>
@@ -616,7 +621,7 @@ async function handleSaveCode() {
                 {{ ia.name }} ({{ ia.class }})
               </option>
             </select>
-            <p class="text-xs text-arena-soft/70">{{ opponent.description }}</p>
+            <p class="text-xs text-arena-soft/80">{{ opponent.description }}</p>
           </div>
 
           <button
@@ -654,7 +659,7 @@ async function handleSaveCode() {
           </div>
           <p
             v-if="soloMode === 'internal'"
-            class="text-[11px] leading-snug text-arena-soft/60"
+            class="text-[11px] leading-snug text-arena-soft/80"
           >
             Moteur interne : la strat&eacute;gie est d&eacute;duite des
             mots-cl&eacute;s de votre script (attaque, fuite, attente). Le code
@@ -701,7 +706,7 @@ async function handleSaveCode() {
               >
                 <div
                   class="bg-arena-coral h-full rounded-full transition-all duration-300"
-                  :style="{ width: `${(bot.hp / bot.maxHp) * 100}%` }"
+                  :style="{ width: `${barPercent(bot.hp, bot.maxHp)}%` }"
                 ></div>
               </div>
             </div>
@@ -717,7 +722,7 @@ async function handleSaveCode() {
               >
                 <div
                   class="bg-arena-primary h-full rounded-full transition-all duration-300"
-                  :style="{ width: `${(bot.ap / bot.maxAp) * 100}%` }"
+                  :style="{ width: `${barPercent(bot.ap, bot.maxAp)}%` }"
                 ></div>
               </div>
             </div>
@@ -734,6 +739,9 @@ async function handleSaveCode() {
             Journal de combat
           </h2>
           <div
+            tabindex="0"
+            role="region"
+            aria-label="Journal de combat"
             class="bg-arena-bg rounded-lg p-3 font-mono text-xs text-arena-soft h-44 overflow-y-auto space-y-1.5 border border-arena-soft/20"
           >
             <div

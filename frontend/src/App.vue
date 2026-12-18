@@ -195,7 +195,7 @@ function handleLogout() {
 
     <!-- Footer -->
     <footer
-      class="border-t border-arena-deep bg-arena-deep/60 py-6 text-xs text-arena-soft/70 text-center"
+      class="border-t border-arena-deep bg-arena-deep/60 py-6 text-xs text-arena-soft/80 text-center"
     >
       <div
         class="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-4"

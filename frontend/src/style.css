@@ -22,3 +22,33 @@ body {
   color: #f8fafc;
   font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
 }
+
+/* Recette UI v1.0 (#68) : focus clavier visible et aux couleurs de l'arène. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-arena-primary);
+    outline-offset: 2px;
+  }
+}
+
+/* Barres de défilement assorties au thème sombre (journal, tableaux). */
+* {
+  scrollbar-color: color-mix(in srgb, var(--color-arena-soft) 35%, transparent)
+    transparent;
+}
+
+/* Mouvement réduit : les squelettes et voyants restent visibles mais fixes,
+   les transitions d'état deviennent instantanées. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse,
+  .animate-spin,
+  .animate-ping {
+    animation: none;
+  }
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
