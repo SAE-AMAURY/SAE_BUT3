@@ -6,7 +6,7 @@ import ArenaView from '../views/ArenaView.vue';
 import ClassSelectView from '../views/ClassSelectView.vue';
 import MatchView from '../views/MatchView.vue';
 import LeaderboardView from '../views/LeaderboardView.vue';
-import ComingSoonView from '../views/ComingSoonView.vue';
+import MissionsView from '../views/MissionsView.vue';
 import ProfileView from '../views/ProfileView.vue';
 import { isTokenValid, useAuth } from '../composables/useAuth.js';
 
@@ -35,15 +35,9 @@ const routes = [
     component: LeaderboardView,
   },
   {
-    // Page provisoire, remplacée par la vue des missions (#64).
     path: '/missions',
     name: 'Missions',
-    component: ComingSoonView,
-    props: {
-      title: 'Missions',
-      description:
-        'Vous y suivrez vos missions et les classes qu’elles débloquent.',
-    },
+    component: MissionsView,
     meta: { requiresAuth: true },
   },
   {
