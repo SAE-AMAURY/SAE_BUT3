@@ -477,9 +477,7 @@ function isPreferredV2Cell(point, width, height, template) {
 
   if (template === 'open_arena') {
     return (
-      Math.abs(x - cx) >= 1.5 &&
-      Math.abs(y - cy) >= 1.5 &&
-      (x + y) % 2 === 0
+      Math.abs(x - cx) >= 1.5 && Math.abs(y - cy) >= 1.5 && (x + y) % 2 === 0
     );
   }
   if (template === 'corridors') {
@@ -495,8 +493,7 @@ function isPreferredV2Cell(point, width, height, template) {
   }
   if (template === 'diagonals') {
     const mainDiag = Math.abs(x * height - y * width) <= width;
-    const antiDiag =
-      Math.abs(x * height - (height - 1 - y) * width) <= width;
+    const antiDiag = Math.abs(x * height - (height - 1 - y) * width) <= width;
     return mainDiag || antiDiag;
   }
   return false;

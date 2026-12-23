@@ -107,7 +107,9 @@ export function simulateMatch({
   if (
     isV2 &&
     !Array.isArray(effectiveGridOptions.obstacles) &&
-    (effectiveGridOptions.template || mapSeed !== null || effectiveGridOptions.mapSeed !== undefined)
+    (effectiveGridOptions.template ||
+      mapSeed !== null ||
+      effectiveGridOptions.mapSeed !== undefined)
   ) {
     effectiveGridOptions = generateV2Map({
       width: effectiveGridOptions.width ?? V2_MAP_LIMITS.defaultWidth,

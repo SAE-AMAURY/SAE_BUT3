@@ -445,9 +445,7 @@ export class CombatLoop {
       }
       if (action.direction) bot.direction = action.direction;
 
-      const turnEnded = this.isV2
-        ? bot.ap === 0 && bot.mp === 0
-        : bot.ap === 0;
+      const turnEnded = this.isV2 ? bot.ap === 0 && bot.mp === 0 : bot.ap === 0;
       if (turnEnded) {
         this.nextTurn();
       }

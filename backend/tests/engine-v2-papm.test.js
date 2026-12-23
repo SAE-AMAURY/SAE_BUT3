@@ -69,7 +69,9 @@ describe('Lot 1 v2.0 - Issue #145 : Versioning moteur (engine_version)', () => {
     assert.ok(migSql.includes("DEFAULT '1.0.0'"));
 
     const initSql = fs.readFileSync(initSqlPath, 'utf8');
-    assert.ok(initSql.includes("engine_version VARCHAR(20) NOT NULL DEFAULT '1.0.0'"));
+    assert.ok(
+      initSql.includes("engine_version VARCHAR(20) NOT NULL DEFAULT '1.0.0'")
+    );
   });
 
   it('valide engine_version SemVer dans matchRepository et expose la version par défaut 1.0.0', async () => {
