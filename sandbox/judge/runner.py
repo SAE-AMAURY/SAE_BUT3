@@ -16,6 +16,7 @@ from .engine import (
     normalize_sudden_death_config,
 )
 from .map_generator import V2_MAP_LIMITS, generate_v2_map
+from .polymorphism import PolymorphicGameContext, generate_polymorphic_api
 
 SAFE_BUILTINS = {
     'abs': abs,
@@ -444,6 +445,14 @@ def run_match(payload):
     )
 
     ast_constraints = modifiers.get('astConstraints') if modifiers else None
+    poly_cfg = payload.get('apiPolymorphism')
+    poly_spec = None
+    if isinstance(poly_cfg, dict) and poly_cfg.get('enabled'):
+        poly_spec = generate_polymorphic_api(
+            poly_cfg.get('seed', resolved_seed),
+            poly_cfg.get('engineVersion', engine_version),
+            strict=bool(poly_cfg.get('strict', True)),
+        )
     fn1, err1, viol1 = validate_and_compile_bot_script(payload.get('code1', ''), ast_constraints)
     fn2, err2, viol2 = validate_and_compile_bot_script(payload.get('code2', ''), ast_constraints)
 
@@ -511,11 +520,20 @@ def run_match(payload):
                 active_drops=combat.active_drops,
                 upcoming_drops=combat.upcoming_drops,
             )
+            bot_ctx = (
+                PolymorphicGameContext(
+                    ctx,
+                    poly_spec['aliases'],
+                    strict=poly_spec['strict'],
+                )
+                if poly_spec
+                else ctx
+            )
             captured_out = io.StringIO()
             old_stdout = sys.stdout
             try:
                 sys.stdout = captured_out
-                returned = decision_fn(ctx)
+                returned = decision_fn(bot_ctx)
                 action = _normalize_action(returned, ctx._queued_action)
             except Exception as exc:
                 runtime_error = str(exc)

@@ -13,6 +13,7 @@ import simulationRouter from './routes/simulation.js';
 import leaderboardRouter from './routes/leaderboard.js';
 import metaRouter from './routes/meta.js';
 import pedagogyRouter from './routes/pedagogy.js';
+import anticheatRouter from './routes/anticheat.js';
 import { createCorsOptions } from './middleware/corsConfig.js';
 import { createDefaultRateLimiters } from './middleware/rateLimit.js';
 import { createSocketServer } from './services/socketServer.js';
@@ -136,6 +137,7 @@ app.use('/leaderboard', apiLimiter, leaderboardRouter);
 app.use('/api/leaderboard', apiLimiter, leaderboardRouter);
 app.use('/api', apiLimiter, metaRouter);
 app.use('/api', apiLimiter, pedagogyRouter);
+app.use('/api', apiLimiter, anticheatRouter);
 app.use('/api', apiLimiter, arenaRouter);
 
 // Gestion propre des erreurs de parsing JSON ou de taille excessive

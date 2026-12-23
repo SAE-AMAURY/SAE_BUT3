@@ -5,6 +5,10 @@ import { buildMatchStateSnapshot } from './matchSocketHandler.js';
 import { LOADOUT_TIMER_PHASE, TIMER_PHASES } from './matchTimer.js';
 import { isV2Engine } from './engine/CombatLoop.js';
 import { resolveMapForBo3Round } from './matchModifiers.js';
+import {
+  generatePolymorphicApi,
+  shouldEnablePolymorphism,
+} from './apiPolymorphism.js';
 import { createSimulationService } from './simulationService.js';
 import { isSandboxEnabled, loadSandboxConfig } from './sandboxConfig.js';
 import { createSandboxService } from './sandboxService.js';
@@ -466,6 +470,19 @@ export function createMatchOrchestrator({
         }
         if (modifiers && Object.keys(modifiers).length > 0) {
           simOptions.modifiers = modifiers;
+        }
+        if (
+          v2Match &&
+          shouldEnablePolymorphism({
+            mode: session.mode,
+            p1Elo: session.player1?.eloRank,
+            p2Elo: session.player2?.eloRank,
+          })
+        ) {
+          simOptions.apiPolymorphism = generatePolymorphicApi(
+            roundMap?.mapSeed ?? 1,
+            session.engineVersion
+          );
         }
 
         const bot1Payload = {
