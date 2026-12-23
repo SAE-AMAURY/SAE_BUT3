@@ -52,13 +52,15 @@ Ce document synthétise les contrôles de sécurité, les durcissements appliqu�
 
 ---
 
-## 3. Audit Socket.io (`v0.2` — checklist à appliquer au merge multijoueur)
+## 3. Audit Socket.io (`#165` — durcissement appliqué)
 
-- [ ] Authentifier la connexion Socket.io au `handshake` via `jwt.verify(token, JWT_SECRET)` (rejet immédiat si absent/invalide).
-- [ ] Dériver systématiquement `player_id` et `username` du token vérifié côté serveur (ne jamais faire confiance à un ID envoyé dans un payload client).
-- [ ] Valider type et taille de chaque payload d'événement (`roomId`, code bot, actions) avant traitement.
-- [ ] Appliquer un throttling par socket / utilisateur (ex. max messages/s) pour éviter le flood de salle ou le déclenchement répété de simulations.
-- [ ] Vérifier l'appartenance à la salle (`matchId`) avant toute lecture/écriture d'état de match.
+- [x] Authentifier la connexion Socket.io au `handshake` via `jwt.verify(token, resolveJwtSecret())` avec limite de taille du token (`4096` car.) et rejet immédiat si absent/invalide (`backend/services/socketServer.js`).
+- [x] Dériver systématiquement `player_id` et `username` du token vérifié côté serveur et geler `socket.data.user` (`Object.freeze`) pour empêcher toute usurpation depuis un payload client.
+- [x] Valider type, structure et taille de chaque payload d'événement (`roomId`, `loadout`, code bot, actions) via `validateSocketPacket` et `isPlainObject` (`backend/middleware/socketSecurity.js`, `matchSocketHandler.js`, `matchSubmissionHandler.js`, `matchmakingQueue.js`).
+- [x] Appliquer un throttling par socket / utilisateur et par événement (`createSocketRateLimiter`, `SOCKET_RATE_LIMIT_*`) avec déconnexion forcée après `disconnectThreshold` dépassements consécutifs.
+- [x] Vérifier l'appartenance à la salle (`matchId` et cohérence `roomId`) avant toute lecture/écriture d'état de match (`resolveAndAuthorizeSession`, `NOT_IN_MATCH`).
+
+Couverture dédiée : [`backend/tests/socket-security.test.js`](../backend/tests/socket-security.test.js).
 
 ---
 

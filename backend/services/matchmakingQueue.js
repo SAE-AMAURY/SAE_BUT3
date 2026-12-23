@@ -1,5 +1,9 @@
 import { pool } from '../db/pool.js';
 import { getPlayerRoom } from './socketServer.js';
+import {
+  isPlainObject,
+  SOCKET_SECURITY_ERROR_CODES,
+} from '../middleware/socketSecurity.js';
 
 export const QUEUE_ERROR_CODES = Object.freeze({
   ALREADY_IN_QUEUE: 'ALREADY_IN_QUEUE',
@@ -366,6 +370,14 @@ export function createMatchmakingQueueController({
     }
 
     socket.on('queue:join', async (payload = {}) => {
+      if (payload !== undefined && !isPlainObject(payload)) {
+        socket.emit('socket:error', {
+          code: SOCKET_SECURITY_ERROR_CODES.INVALID_PAYLOAD,
+          message: 'Charge utile queue:join invalide.',
+        });
+        return;
+      }
+
       if (queue.has(playerId) || pendingJoins.has(playerId)) {
         socket.emit('socket:error', {
           code: QUEUE_ERROR_CODES.ALREADY_IN_QUEUE,
