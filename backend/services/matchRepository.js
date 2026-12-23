@@ -1,4 +1,5 @@
 import { pool } from '../db/pool.js';
+import { DEFAULT_MATCH_MODE, normalizeMatchMode } from './matchModes.js';
 
 export const MATCH_STATUSES = Object.freeze([
   'LOADOUT',
@@ -29,7 +30,7 @@ const MATCH_COLUMNS = `
   match_id, player_1_id, player_2_id, score_p1, score_p2,
   status, current_round, winner_id, p1_class_id, p2_class_id,
   p1_elo_before, p2_elo_before, p1_elo_delta, p2_elo_delta,
-  map_config, engine_version, p1_loadout, p2_loadout,
+  map_config, engine_version, mode, p1_loadout, p2_loadout,
   match_date, finished_at
 `.trim();
 
@@ -85,6 +86,7 @@ export function createMatchRepository(db = pool) {
       engineVersion = DEFAULT_ENGINE_VERSION,
       p1Loadout = [],
       p2Loadout = [],
+      mode = DEFAULT_MATCH_MODE,
     }) {
       const p1 = assertPositiveInt(player1Id, 'player1Id');
       const p2 = assertPositiveInt(player2Id, 'player2Id');
@@ -98,14 +100,15 @@ export function createMatchRepository(db = pool) {
       const safeEngineVersion = normalizeEngineVersion(engineVersion);
       const safeP1Loadout = Array.isArray(p1Loadout) ? p1Loadout : [];
       const safeP2Loadout = Array.isArray(p2Loadout) ? p2Loadout : [];
+      const safeMode = normalizeMatchMode(mode, DEFAULT_MATCH_MODE);
 
       const result = await db.query(
         `INSERT INTO match (
            player_1_id, player_2_id, p1_class_id, p2_class_id,
            status, current_round, p1_elo_before, p2_elo_before,
-           map_config, engine_version, p1_loadout, p2_loadout
+           map_config, engine_version, p1_loadout, p2_loadout, mode
          )
-         VALUES ($1, $2, $3, $4, $5, 1, $6, $7, $8::jsonb, $9, $10::jsonb, $11::jsonb)
+         VALUES ($1, $2, $3, $4, $5, 1, $6, $7, $8::jsonb, $9, $10::jsonb, $11::jsonb, $12)
          RETURNING ${MATCH_COLUMNS}`,
         [
           p1,
@@ -119,6 +122,7 @@ export function createMatchRepository(db = pool) {
           safeEngineVersion,
           JSON.stringify(safeP1Loadout),
           JSON.stringify(safeP2Loadout),
+          safeMode,
         ]
       );
 

@@ -162,12 +162,16 @@ CREATE TABLE IF NOT EXISTS match (
     p2_elo_delta INT NOT NULL DEFAULT 0,
     map_config JSONB NOT NULL DEFAULT '{}'::jsonb,
     engine_version VARCHAR(20) NOT NULL DEFAULT '1.0.0',
+    mode VARCHAR(20) NOT NULL DEFAULT 'RANKED',
     p1_loadout JSONB NOT NULL DEFAULT '[]'::jsonb,
     p2_loadout JSONB NOT NULL DEFAULT '[]'::jsonb,
     match_date TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     finished_at TIMESTAMP,
     CONSTRAINT chk_match_status CHECK (
         status IN ('LOADOUT', 'CODING', 'SIMULATING', 'INTERMISSION', 'FINISHED', 'CANCELLED')
+    ),
+    CONSTRAINT chk_match_mode CHECK (
+        mode IN ('OFFLINE', 'CASUAL', 'RANKED')
     ),
     CONSTRAINT chk_match_current_round CHECK (current_round BETWEEN 1 AND 3)
 );
@@ -186,6 +190,7 @@ BEGIN
     ALTER TABLE match ADD COLUMN IF NOT EXISTS p2_elo_delta INT NOT NULL DEFAULT 0;
     ALTER TABLE match ADD COLUMN IF NOT EXISTS map_config JSONB NOT NULL DEFAULT '{}'::jsonb;
     ALTER TABLE match ADD COLUMN IF NOT EXISTS engine_version VARCHAR(20) NOT NULL DEFAULT '1.0.0';
+    ALTER TABLE match ADD COLUMN IF NOT EXISTS mode VARCHAR(20) NOT NULL DEFAULT 'RANKED';
     ALTER TABLE match ADD COLUMN IF NOT EXISTS p1_loadout JSONB NOT NULL DEFAULT '[]'::jsonb;
     ALTER TABLE match ADD COLUMN IF NOT EXISTS p2_loadout JSONB NOT NULL DEFAULT '[]'::jsonb;
     ALTER TABLE match ADD COLUMN IF NOT EXISTS finished_at TIMESTAMP;
@@ -196,6 +201,14 @@ BEGIN
         ALTER TABLE match
         ADD CONSTRAINT chk_match_status
         CHECK (status IN ('LOADOUT', 'CODING', 'SIMULATING', 'INTERMISSION', 'FINISHED', 'CANCELLED'));
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'chk_match_mode'
+    ) THEN
+        ALTER TABLE match
+        ADD CONSTRAINT chk_match_mode
+        CHECK (mode IN ('OFFLINE', 'CASUAL', 'RANKED'));
     END IF;
 
     IF NOT EXISTS (
@@ -224,6 +237,7 @@ CREATE TABLE IF NOT EXISTS match_round (
 );
 
 CREATE INDEX IF NOT EXISTS idx_match_status ON match (status);
+CREATE INDEX IF NOT EXISTS idx_match_mode ON match (mode);
 CREATE INDEX IF NOT EXISTS idx_match_round_match_id ON match_round (match_id);
 
 -- 7. Table: SCRIPT
@@ -232,20 +246,39 @@ CREATE TABLE IF NOT EXISTS script (
     match_id INT REFERENCES match(match_id) ON DELETE CASCADE,
     player_id INT NOT NULL REFERENCES "user"(player_id) ON DELETE CASCADE,
     class_id INT REFERENCES class(class_id) ON DELETE SET NULL,
+    name VARCHAR(100) NOT NULL DEFAULT 'Brouillon',
+    language VARCHAR(32) NOT NULL DEFAULT 'python',
+    is_preset BOOLEAN NOT NULL DEFAULT FALSE,
+    description TEXT NOT NULL DEFAULT '',
     code_content TEXT NOT NULL,
     round_number INT NOT NULL DEFAULT 1,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT chk_round CHECK (round_number > 0)
+    CONSTRAINT chk_round CHECK (round_number > 0),
+    CONSTRAINT chk_script_language CHECK (language IN ('python', 'javascript'))
 );
 
--- 7b. Évolution idempotente de la table SCRIPT (Issues #22 & #23)
+-- 7b. Évolution idempotente de la table SCRIPT (Issues #22, #23 & #156)
 DO $$
 BEGIN
     ALTER TABLE script ALTER COLUMN match_id DROP NOT NULL;
     ALTER TABLE script ALTER COLUMN class_id DROP NOT NULL;
     ALTER TABLE script ALTER COLUMN round_number SET DEFAULT 1;
     ALTER TABLE script ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP;
+    ALTER TABLE script ADD COLUMN IF NOT EXISTS name VARCHAR(100) NOT NULL DEFAULT 'Brouillon';
+    ALTER TABLE script ADD COLUMN IF NOT EXISTS language VARCHAR(32) NOT NULL DEFAULT 'python';
+    ALTER TABLE script ADD COLUMN IF NOT EXISTS is_preset BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE script ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '';
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'chk_script_language'
+    ) THEN
+        ALTER TABLE script
+        ADD CONSTRAINT chk_script_language
+        CHECK (language IN ('python', 'javascript'));
+    END IF;
 END $$;
+
+CREATE INDEX IF NOT EXISTS idx_script_player_class ON script (player_id, class_id);
 
 -- ==============================================================================
 -- Seed Data (Jeu de données de test - Issue #8)

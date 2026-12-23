@@ -113,6 +113,9 @@ export function findBestMatchPair(
       if (candidateA.playerId === candidateB.playerId) {
         continue;
       }
+      if ((candidateA.mode ?? 'RANKED') !== (candidateB.mode ?? 'RANKED')) {
+        continue;
+      }
 
       const gapB = computeAllowedEloGap(candidateB, nowMs, config);
       const allowedGap = Math.max(gapA, gapB);
@@ -173,6 +176,10 @@ export function buildMatchFoundPayload({ match, self, opponent, map }) {
       winsRequired: 2,
     },
   };
+
+  if (match?.mode) {
+    payload.mode = match.mode;
+  }
 
   if (isV2Engine(match?.engine_version)) {
     payload.engineVersion = match.engine_version;
@@ -310,6 +317,7 @@ export function createMatchmakingService({
           status: useV2 ? 'LOADOUT' : 'CODING',
           mapConfig,
           ...(useV2 ? { engineVersion } : {}),
+          ...(player1.hasExplicitMode ? { mode: player1.mode } : {}),
         });
       } catch (err) {
         restorePair(removed);

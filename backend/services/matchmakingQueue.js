@@ -5,11 +5,18 @@ import {
   SOCKET_SECURITY_ERROR_CODES,
 } from '../middleware/socketSecurity.js';
 
+import {
+  DEFAULT_MATCH_MODE,
+  isOnlineQueueMode,
+  normalizeMatchMode,
+} from './matchModes.js';
+
 export const QUEUE_ERROR_CODES = Object.freeze({
   ALREADY_IN_QUEUE: 'ALREADY_IN_QUEUE',
   ALREADY_IN_MATCH: 'ALREADY_IN_MATCH',
   INVALID_CLASS: 'INVALID_CLASS',
   CLASS_LOCKED: 'CLASS_LOCKED',
+  INVALID_MODE: 'INVALID_MODE',
 });
 
 const EMPTY_QUEUE_STATUS = Object.freeze({
@@ -60,8 +67,12 @@ export function createMatchmakingQueue({ now = () => Date.now() } = {}) {
     if (parsed === null || !entries.has(parsed)) {
       return null;
     }
+    const targetMode = entries.get(parsed).mode ?? DEFAULT_MATCH_MODE;
     let index = 0;
-    for (const id of entries.keys()) {
+    for (const [id, entry] of entries.entries()) {
+      if ((entry.mode ?? DEFAULT_MATCH_MODE) !== targetMode) {
+        continue;
+      }
       index += 1;
       if (id === parsed) {
         return index;
@@ -76,12 +87,16 @@ export function createMatchmakingQueue({ now = () => Date.now() } = {}) {
       return { ...EMPTY_QUEUE_STATUS };
     }
     const entry = entries.get(parsed);
-    return {
+    const status = {
       inQueue: true,
       position: getPosition(parsed),
       classId: entry.classId,
       joinedAt: entry.joinedAt,
     };
+    if (entry.hasExplicitMode) {
+      status.mode = entry.mode;
+    }
+    return status;
   }
 
   return {
@@ -93,6 +108,7 @@ export function createMatchmakingQueue({ now = () => Date.now() } = {}) {
       className = null,
       socketId = null,
       joinedAtMs = null,
+      mode = null,
     }) {
       const safePlayerId = normalizePlayerId(playerId);
       const safeClassId = parsePositiveInt(classId);
@@ -101,6 +117,19 @@ export function createMatchmakingQueue({ now = () => Date.now() } = {}) {
           QUEUE_ERROR_CODES.INVALID_CLASS,
           'Identifiant de classe invalide.'
         );
+      }
+
+      const hasExplicitMode =
+        mode !== null && mode !== undefined && mode !== '';
+      let resolvedMode = DEFAULT_MATCH_MODE;
+      if (hasExplicitMode) {
+        if (!isOnlineQueueMode(mode)) {
+          throw new QueueError(
+            QUEUE_ERROR_CODES.INVALID_MODE,
+            'Mode de file invalide (attendu : CASUAL ou RANKED).'
+          );
+        }
+        resolvedMode = normalizeMatchMode(mode);
       }
 
       if (entries.has(safePlayerId)) {
@@ -126,6 +155,8 @@ export function createMatchmakingQueue({ now = () => Date.now() } = {}) {
         socketId: typeof socketId === 'string' && socketId ? socketId : null,
         joinedAt: new Date(resolvedJoinedAtMs).toISOString(),
         joinedAtMs: resolvedJoinedAtMs,
+        mode: resolvedMode,
+        hasExplicitMode,
       };
 
       entries.set(safePlayerId, entry);
@@ -240,7 +271,7 @@ export function createQueueValidator({
       `SELECT 1
        FROM match
        WHERE (player_1_id = $1 OR player_2_id = $1)
-         AND status IN ('CODING', 'SIMULATING', 'INTERMISSION')
+         AND status IN ('LOADOUT', 'CODING', 'SIMULATING', 'INTERMISSION')
        LIMIT 1`,
       [safePlayerId]
     );
@@ -315,25 +346,35 @@ export function createMatchmakingQueueController({
 
   function snapshotPositions() {
     const positions = new Map();
+    const counters = new Map();
     const list = queue.list();
-    for (let i = 0; i < list.length; i += 1) {
-      positions.set(list[i].playerId, i + 1);
+    for (const entry of list) {
+      const m = entry.mode ?? DEFAULT_MATCH_MODE;
+      const next = (counters.get(m) ?? 0) + 1;
+      counters.set(m, next);
+      positions.set(entry.playerId, next);
     }
     return positions;
   }
 
   function notifyPositionUpdates(previousPositions) {
     const remaining = queue.list();
-    for (let i = 0; i < remaining.length; i += 1) {
-      const entry = remaining[i];
-      const nextPosition = i + 1;
+    const counters = new Map();
+    for (const entry of remaining) {
+      const m = entry.mode ?? DEFAULT_MATCH_MODE;
+      const nextPosition = (counters.get(m) ?? 0) + 1;
+      counters.set(m, nextPosition);
       if (previousPositions.get(entry.playerId) !== nextPosition) {
-        emitQueueStatus(entry.playerId, {
+        const status = {
           inQueue: true,
           position: nextPosition,
           classId: entry.classId,
           joinedAt: entry.joinedAt,
-        });
+        };
+        if (entry.hasExplicitMode) {
+          status.mode = entry.mode;
+        }
+        emitQueueStatus(entry.playerId, status);
       }
     }
   }
@@ -411,6 +452,7 @@ export function createMatchmakingQueueController({
           classId: validated.classId,
           className: validated.className,
           socketId: currentSocketId ?? socket.id,
+          mode: payload?.mode ?? null,
         });
 
         emitQueueStatus(playerId, status);
