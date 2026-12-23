@@ -1064,6 +1064,118 @@
         }
       }
     },
+    "/api/matches/pinned": {
+      "get": {
+        "summary": "Lister les replays favoris épinglés (quota gratuit 5)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Liste des favoris et quota" } }
+      }
+    },
+    "/api/matches/{id}/pin": {
+      "post": {
+        "summary": "Épingler un replay (exempté de purge)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Replay épinglé" }, "409": { "description": "Quota atteint" } }
+      },
+      "delete": {
+        "summary": "Retirer un replay des favoris",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Replay retiré" } }
+      }
+    },
+    "/api/matches/{id}/rounds/{roundNumber}/rebuild": {
+      "post": {
+        "summary": "Reconstruire un replay purgé à partir de map_seed et des codes",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Replay reconstruit" } }
+      }
+    },
+    "/api/friends": {
+      "get": {
+        "summary": "Lister les amis et leur présence temps réel",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Liste des amis" } }
+      }
+    },
+    "/api/friends/request": {
+      "post": {
+        "summary": "Envoyer une demande d'ami par pseudo",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "201": { "description": "Demande envoyée" } }
+      }
+    },
+    "/api/challenges": {
+      "get": {
+        "summary": "Lister les défis directs entre amis",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Liste des défis" } }
+      },
+      "post": {
+        "summary": "Défier un ami (ou revanche en 1 clic via parent_match_id)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "201": { "description": "Défi créé" } }
+      }
+    },
+    "/api/players/{username}": {
+      "get": {
+        "summary": "Profil public partageable (sans email ni code Ranked)",
+        "responses": { "200": { "description": "Profil public" }, "404": { "description": "Introuvable" } }
+      }
+    },
+    "/api/spectator/featured": {
+      "get": {
+        "summary": "Matchs de la semaine en mode spectateur (sans fuite de code)",
+        "responses": { "200": { "description": "Matchs vedettes" } }
+      }
+    },
+    "/api/clubs": {
+      "post": {
+        "summary": "Créer un club / groupe",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "201": { "description": "Club créé" } }
+      }
+    },
+    "/api/clubs/join": {
+      "post": {
+        "summary": "Rejoindre un club via code d'invitation",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Adhésion effectuée" } }
+      }
+    },
+    "/api/clubs/{id}/leaderboard": {
+      "get": {
+        "summary": "Classement interne d'un club",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Classement du club" } }
+      }
+    },
+    "/api/tournaments": {
+      "post": {
+        "summary": "Créer un tournoi à élimination directe (4/8/16 joueurs)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "201": { "description": "Tournoi créé" } }
+      }
+    },
+    "/api/emotes/catalog": {
+      "get": {
+        "summary": "Catalogue fermé d'émotes tactiques (zéro chat libre)",
+        "responses": { "200": { "description": "Catalogue des émotes" } }
+      }
+    },
+    "/api/emotes/send": {
+      "post": {
+        "summary": "Envoyer une émote prédéfinie (anti-spam cooldown)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Émote envoyée" }, "429": { "description": "Cooldown actif" } }
+      }
+    },
+    "/api/emotes/mute": {
+      "put": {
+        "summary": "Activer ou désactiver le mode mute des émotes",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Préférence mise à jour" } }
+      }
+    },
     "/auth/refresh": {
       "post": {
         "summary": "Renouveler la session via rotation du refresh token",
