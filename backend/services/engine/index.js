@@ -22,7 +22,12 @@ import {
   runBalanceSimulation as runBalanceSimulationCore,
   formatBalanceReport,
 } from './balanceSimulator.js';
-import { MatchLogger } from './MatchLogger.js';
+import {
+  MatchLogger,
+  MAX_LOGS_PER_TURN,
+  MAX_LOG_MESSAGE_LENGTH,
+  ACTION_FAILURE_REASONS,
+} from './MatchLogger.js';
 import { getLineOfSightTrace, hasLineOfSight } from './lineOfSight.js';
 import { hashSeed, createSeededRng, nextInt } from './prng.js';
 import {
@@ -62,6 +67,9 @@ export {
   Grid,
   CombatLoop,
   MatchLogger,
+  MAX_LOGS_PER_TURN,
+  MAX_LOG_MESSAGE_LENGTH,
+  ACTION_FAILURE_REASONS,
   DEFAULT_CLASSES,
   DEFAULT_CLASSES_V2,
   DEFAULT_ENGINE_VERSION,
@@ -135,6 +143,7 @@ export function simulateMatch({
   engineVersion = DEFAULT_ENGINE_VERSION,
   mapSeed = null,
   suddenDeath = undefined,
+  modifiers = null,
   decisionFn1 = null,
   decisionFn2 = null,
 } = {}) {
@@ -172,6 +181,7 @@ export function simulateMatch({
     engineVersion,
     suddenDeath: suddenDeathConfig,
     mapSeed: resolvedMapSeed,
+    modifiers,
   });
   combat.initCombat();
 
@@ -181,11 +191,12 @@ export function simulateMatch({
     grid,
     bots: [bot1, bot2],
     maxRounds,
-    suddenDeath: suddenDeathConfig,
+    suddenDeath: combat.suddenDeath,
     engineVersion,
     mapSeed: resolvedMapSeed,
     template: effectiveGridOptions.template ?? null,
     symmetry: effectiveGridOptions.symmetry ?? null,
+    modifiers,
   });
 
   const getBotStates = () => [
@@ -274,6 +285,21 @@ export function simulateMatch({
     actionsInCurrentTurn += 1;
 
     let action = { type: 'PASS' };
+    const turnLogs = [];
+    let turnLogTruncated = false;
+    const logFn = (...args) => {
+      let msg = args.map((a) => String(a)).join(' ');
+      if (msg.length > MAX_LOG_MESSAGE_LENGTH) {
+        msg = msg.slice(0, MAX_LOG_MESSAGE_LENGTH);
+        turnLogTruncated = true;
+      }
+      if (turnLogs.length >= MAX_LOGS_PER_TURN) {
+        turnLogTruncated = true;
+        return;
+      }
+      turnLogs.push(msg);
+    };
+
     if (typeof decisionFn === 'function') {
       try {
         action = decisionFn({
@@ -283,8 +309,9 @@ export function simulateMatch({
           roundNumber,
           safeZone: { ...combat.safeZone },
           suddenDeathActive:
-            suddenDeathConfig.enabled &&
-            roundNumber >= suddenDeathConfig.startRound,
+            combat.suddenDeath.enabled &&
+            roundNumber >= combat.suddenDeath.startRound,
+          log: logFn,
           ...(isV2
             ? {
                 activeDrops: combat.activeDrops.map((d) => ({ ...d })),
@@ -428,6 +455,8 @@ export function simulateMatch({
       result,
       events,
       botStates: getBotStates(),
+      logs: turnLogs,
+      logTruncated: turnLogTruncated,
     });
   }
 

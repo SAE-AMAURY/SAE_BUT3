@@ -8,6 +8,7 @@ import {
   filterRoundForViewer,
   normalizeMatchMode,
 } from '../services/matchModes.js';
+import { analyzeMatchRounds } from '../services/gameReviewService.js';
 
 const DEFAULT_HISTORY_PAGE = 1;
 const DEFAULT_HISTORY_LIMIT = 20;
@@ -355,6 +356,59 @@ export function createGetMatchRoundsHandler(
 }
 
 /**
+ * Handler GET /api/matches/:id/review (Issue #160 - Game Review automatisé).
+ */
+export function createGetMatchReviewHandler(
+  db = pool,
+  matchRepository = createMatchRepository(db)
+) {
+  return async (req, res) => {
+    const matchId = parsePositiveInt(req.params?.id, null);
+    if (matchId === null) {
+      return res.status(400).json({ error: 'Identifiant de match invalide.' });
+    }
+
+    const playerId = Number(req.user?.player_id);
+
+    try {
+      const match = await matchRepository.getMatchById(matchId);
+      if (!match) {
+        return res.status(404).json({ error: 'Match introuvable.' });
+      }
+
+      const isP1 = Number(match.player_1_id) === playerId;
+      const isP2 = Number(match.player_2_id) === playerId;
+      if (!isP1 && !isP2) {
+        return res
+          .status(403)
+          .json({ error: 'Accès interdit au bilan de ce match.' });
+      }
+
+      const viewerSlot = isP1 ? 1 : 2;
+      const rounds = await matchRepository.getMatchRounds(matchId);
+      const review = analyzeMatchRounds(rounds, { viewerSlot });
+
+      return res.status(200).json({
+        match_id: Number(match.match_id),
+        engine_version: match.engine_version ?? '1.0.0',
+        mode: normalizeMatchMode(match.mode, 'RANKED'),
+        viewer_slot: viewerSlot,
+        summary: review.summary,
+        primary_advice: review.primaryAdvice,
+        rounds: review.rounds,
+      });
+    } catch (error) {
+      if (process.env.NODE_ENV !== 'test') {
+        console.error('Erreur GET /api/matches/:id/review:', error);
+      }
+      return res
+        .status(500)
+        .json({ error: 'Erreur lors de la génération du Game Review.' });
+    }
+  };
+}
+
+/**
  * Handler GET /api/missions/me (Issue #103).
  */
 export function createGetMyMissionsHandler(
@@ -420,6 +474,11 @@ router.get(
   '/matches/:id/rounds',
   authenticateToken,
   createGetMatchRoundsHandler()
+);
+router.get(
+  '/matches/:id/review',
+  authenticateToken,
+  createGetMatchReviewHandler()
 );
 router.get('/missions/me', authenticateToken, createGetMyMissionsHandler());
 

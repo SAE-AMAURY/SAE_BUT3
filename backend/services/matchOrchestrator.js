@@ -4,6 +4,7 @@ import { createMatchRepository } from './matchRepository.js';
 import { buildMatchStateSnapshot } from './matchSocketHandler.js';
 import { LOADOUT_TIMER_PHASE, TIMER_PHASES } from './matchTimer.js';
 import { isV2Engine } from './engine/CombatLoop.js';
+import { resolveMapForBo3Round } from './matchModifiers.js';
 import { createSimulationService } from './simulationService.js';
 import { isSandboxEnabled, loadSandboxConfig } from './sandboxConfig.js';
 import { createSandboxService } from './sandboxService.js';
@@ -431,31 +432,40 @@ export function createMatchOrchestrator({
         const p1Loadout = session.loadoutByPlayer?.[session.player1.playerId];
         const p2Loadout = session.loadoutByPlayer?.[session.player2.playerId];
         const v2Match = isV2Engine(session.engineVersion);
+        const modifiers = session.modifiers ?? session.map?.modifiers ?? null;
+        const roundMap = resolveMapForBo3Round(
+          session.map,
+          roundNumber,
+          modifiers
+        );
         const simOptions = {
-          gridWidth: session.map?.width ?? 10,
-          gridHeight: session.map?.height ?? 6,
-          obstacles: Array.isArray(session.map?.obstacles)
-            ? session.map.obstacles
+          gridWidth: roundMap?.width ?? 10,
+          gridHeight: roundMap?.height ?? 6,
+          obstacles: Array.isArray(roundMap?.obstacles)
+            ? roundMap.obstacles
             : [],
           matchId: `match_${matchId}_r${roundNumber}`,
         };
         if (v2Match) {
           simOptions.engineVersion = session.engineVersion;
-          if (session.map?.mapSeed !== undefined) {
-            simOptions.mapSeed = session.map.mapSeed;
+          if (roundMap?.mapSeed !== undefined) {
+            simOptions.mapSeed = roundMap.mapSeed;
           }
-          if (session.map?.template) {
-            simOptions.template = session.map.template;
+          if (roundMap?.template) {
+            simOptions.template = roundMap.template;
           }
-          if (session.map?.spawns) {
-            simOptions.spawns = session.map.spawns;
+          if (roundMap?.spawns) {
+            simOptions.spawns = roundMap.spawns;
           }
-          if (Array.isArray(session.map?.portals)) {
-            simOptions.portals = session.map.portals;
+          if (Array.isArray(roundMap?.portals)) {
+            simOptions.portals = roundMap.portals;
           }
-          if (Array.isArray(session.map?.tacticalTiles)) {
-            simOptions.tacticalTiles = session.map.tacticalTiles;
+          if (Array.isArray(roundMap?.tacticalTiles)) {
+            simOptions.tacticalTiles = roundMap.tacticalTiles;
           }
+        }
+        if (modifiers && Object.keys(modifiers).length > 0) {
+          simOptions.modifiers = modifiers;
         }
 
         const bot1Payload = {

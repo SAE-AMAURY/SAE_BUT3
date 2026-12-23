@@ -961,6 +961,27 @@
         }
       }
     },
+    "/api/matches/{id}/review": {
+      "get": {
+        "summary": "Bilan Game Review automatisé calculé depuis le replay_log du match",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer" }
+          }
+        ],
+        "responses": {
+          "200": { "description": "Score d'efficacité, métriques et conseil prioritaire" },
+          "400": { "description": "Identifiant de match invalide" },
+          "401": { "description": "Token manquant" },
+          "403": { "description": "Accès interdit" },
+          "404": { "description": "Match introuvable" }
+        }
+      }
+    },
     "/api/matches/{id}/rounds": {
       "get": {
         "summary": "Manches et journaux replay_log d'un match auquel le joueur a participé",

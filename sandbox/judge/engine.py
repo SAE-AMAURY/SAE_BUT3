@@ -16,6 +16,8 @@ from .spells import (
 DEFAULT_ENGINE_VERSION = '1.0.0'
 ENGINE_VERSION_V2 = '2.0.0'
 MAX_ACTIONS_PER_TURN = 12
+MAX_LOGS_PER_TURN = 5
+MAX_LOG_MESSAGE_LENGTH = 160
 DROP_FIRST_ROUND = 3
 DROP_SPAWN_INTERVAL = 4
 DROP_TELEGRAPH_ROUNDS = 2
@@ -552,6 +554,7 @@ class CombatLoop:
         engine_version=DEFAULT_ENGINE_VERSION,
         sudden_death=None,
         map_seed=None,
+        modifiers=None,
     ):
         self.grid = grid
         self.bot1 = bot1
@@ -560,12 +563,18 @@ class CombatLoop:
         self.engine_version = engine_version or DEFAULT_ENGINE_VERSION
         self.is_v2 = is_v2_engine(self.engine_version)
         self.map_seed = map_seed
+        self.modifiers = modifiers if isinstance(modifiers, dict) else {}
         self.max_ap = 6 if (self.is_v2 and max_ap == 3) else max_ap
         self.max_mp = max_mp
         effective_sd = (
             {'startRound': 20} if (sudden_death is None and self.is_v2) else sudden_death
         )
-        self.sudden_death = normalize_sudden_death_config(effective_sd)
+        sd_cfg = normalize_sudden_death_config(effective_sd)
+        if self.modifiers.get('fastSuddenDeath') and sd_cfg.get('enabled'):
+            sd_cfg['startRound'] = min(sd_cfg['startRound'], 10)
+            sd_cfg['shrinkInterval'] = min(sd_cfg['shrinkInterval'], 2)
+            sd_cfg['damagePerRound'] = sd_cfg['damagePerRound'] + 5
+        self.sudden_death = sd_cfg
         self.round_number = 1
         self.status = 'READY'
         self.active_bot = None
@@ -956,6 +965,10 @@ class CombatLoop:
         )
         if bot.get('maxHp') is None:
             bot['maxHp'] = cls_data['baseHealth']
+        hp_mult = self.modifiers.get('hpMultiplier', 1)
+        if isinstance(hp_mult, (int, float)) and not isinstance(hp_mult, bool) and hp_mult != 1:
+            bot['maxHp'] = max(1, int(bot['maxHp'] * hp_mult + 0.5))
+            bot['hp'] = bot['maxHp']
         if bot.get('hp') is None:
             bot['hp'] = bot['maxHp']
         if bot.get('range') is None:
@@ -967,10 +980,16 @@ class CombatLoop:
                 bot['maxAp'] = cls_data.get('baseAp', self.max_ap)
             else:
                 bot['maxAp'] = 2 if cls_name == 'Tank' else self.max_ap
+        turbo_ap = 2 if self.modifiers.get('turbo') else 0
+        bonus_ap = int(self.modifiers.get('apBonus', 0) or 0)
+        bot['maxAp'] += turbo_ap + bonus_ap
         bot['ap'] = bot['maxAp']
         if self.is_v2:
             if bot.get('maxMp') is None:
                 bot['maxMp'] = cls_data.get('baseMp', self.max_mp)
+            turbo_mp = 1 if self.modifiers.get('turbo') else 0
+            bonus_mp = int(self.modifiers.get('mpBonus', 0) or 0)
+            bot['maxMp'] += turbo_mp + bonus_mp
             bot['mp'] = bot['maxMp']
             bot['statuses'] = []
             bot['cooldowns'] = {}
@@ -2235,6 +2254,7 @@ class MatchLogger:
         map_seed=None,
         template=None,
         symmetry=None,
+        modifiers=None,
     ):
         self.match_id = match_id or self.match_id
         self.step_counter = 0
@@ -2294,6 +2314,8 @@ class MatchLogger:
         }
         if map_seed is not None:
             metadata['mapSeed'] = map_seed
+        if isinstance(modifiers, dict) and modifiers:
+            metadata['modifiers'] = dict(modifiers)
 
         self.log = {
             'metadata': metadata,
@@ -2353,9 +2375,30 @@ class MatchLogger:
             round_entry['environmentEvents'].append(copy_evt)
         return round_entry
 
-    def log_turn(self, bot_id, action, result, events, bot_states):
+    def log_turn(
+        self,
+        bot_id,
+        action,
+        result,
+        events,
+        bot_states,
+        logs=None,
+        log_truncated=False,
+    ):
         if not self.current_round:
             self.start_round(1)
+
+        bounded_logs = []
+        truncated = bool(log_truncated)
+        for raw in (logs or []):
+            msg = str(raw)
+            if len(msg) > MAX_LOG_MESSAGE_LENGTH:
+                msg = msg[:MAX_LOG_MESSAGE_LENGTH]
+                truncated = True
+            if len(bounded_logs) >= MAX_LOGS_PER_TURN:
+                truncated = True
+                break
+            bounded_logs.append(msg)
 
         self.step_counter += 1
         turn_entry = {
@@ -2390,6 +2433,10 @@ class MatchLogger:
                 for b in bot_states
             ],
         }
+        if bounded_logs:
+            turn_entry['logs'] = bounded_logs
+        if truncated:
+            turn_entry['logTruncated'] = True
         self.current_round['turns'].append(turn_entry)
         return turn_entry
 

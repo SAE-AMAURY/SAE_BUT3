@@ -199,6 +199,12 @@ export const BOT_API_REFERENCE = [
         description:
           'Agrégat complet des drops actifs/annoncés, portails, cases tactiques et entités.',
       },
+      {
+        name: 'log',
+        signature: 'game.log(*args)',
+        description:
+          'Ajoute un message de debug au tick courant dans le replay (max 5 messages / 160 caractères).',
+      },
     ],
   },
   {
