@@ -593,6 +593,91 @@ export function generateV2Map({
     }
   }
 
+  const freePairs = [];
+  const freeSeen = new Set();
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const p = { x, y };
+      const k1 = pointKey(p);
+      if (freeSeen.has(k1)) {
+        continue;
+      }
+      const sym = getSymmetricPoint(p, width, height, 'central');
+      const k2 = pointKey(sym);
+      freeSeen.add(k1);
+      freeSeen.add(k2);
+      if (
+        protectedKeys.has(k1) ||
+        protectedKeys.has(k2) ||
+        obstacleSet.has(k1) ||
+        obstacleSet.has(k2)
+      ) {
+        continue;
+      }
+      if (k1 !== k2) {
+        freePairs.push([p, sym]);
+      }
+    }
+  }
+
+  shuffleWithRng(freePairs, rng);
+
+  const usedDynamicKeys = new Set();
+  const portals = [];
+  if (template !== 'open_arena') {
+    for (const pair of freePairs) {
+      const [pA, pB] = pair;
+      const dist = Math.abs(pA.x - pB.x) + Math.abs(pA.y - pB.y);
+      if (dist >= 4) {
+        usedDynamicKeys.add(pointKey(pA));
+        usedDynamicKeys.add(pointKey(pB));
+        portals.push(
+          {
+            id: 'portal_a1',
+            pairId: 'portal_a',
+            x: pA.x,
+            y: pA.y,
+            linkedPortalId: 'portal_a2',
+            cooldownTurns: 2,
+          },
+          {
+            id: 'portal_a2',
+            pairId: 'portal_a',
+            x: pB.x,
+            y: pB.y,
+            linkedPortalId: 'portal_a1',
+            cooldownTurns: 2,
+          }
+        );
+        break;
+      }
+    }
+  }
+
+  const tacticalTiles = [];
+  const tileTypes = ['HIGH_GROUND', 'HAZARD'];
+  let typeIdx = 0;
+  for (const pair of freePairs) {
+    if (typeIdx >= tileTypes.length) {
+      break;
+    }
+    const [pA, pB] = pair;
+    if (
+      usedDynamicKeys.has(pointKey(pA)) ||
+      usedDynamicKeys.has(pointKey(pB))
+    ) {
+      continue;
+    }
+    const tileType = tileTypes[typeIdx];
+    typeIdx += 1;
+    usedDynamicKeys.add(pointKey(pA));
+    usedDynamicKeys.add(pointKey(pB));
+    tacticalTiles.push(
+      { x: pA.x, y: pA.y, type: tileType },
+      { x: pB.x, y: pB.y, type: tileType }
+    );
+  }
+
   return {
     width,
     height,
@@ -604,7 +689,7 @@ export function generateV2Map({
       p1: { ...spawns.p1 },
       p2: { ...spawns.p2 },
     },
-    portals: [],
-    tacticalTiles: [],
+    portals,
+    tacticalTiles: sortObstacles(tacticalTiles),
   };
 }

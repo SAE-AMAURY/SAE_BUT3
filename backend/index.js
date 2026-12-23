@@ -28,6 +28,7 @@ import {
   createMatchTimerManager,
 } from './services/matchTimer.js';
 import { createMatchSubmissionHandler } from './services/matchSubmissionHandler.js';
+import { createMatchLoadoutHandler } from './services/matchLoadoutHandler.js';
 import { createMatchOrchestrator } from './services/matchOrchestrator.js';
 import { createEloPersistenceService } from './services/eloPersistenceService.js';
 import { createMissionService } from './services/missionService.js';
@@ -152,6 +153,7 @@ let matchmakingService = null;
 let matchSocketHandler = null;
 let matchTimerManager = null;
 let matchSubmissionHandler = null;
+let matchLoadoutHandler = null;
 let matchOrchestrator = null;
 let eloPersistenceService = null;
 let missionService = null;
@@ -168,6 +170,7 @@ if (process.env.NODE_ENV !== 'test') {
     onConnection(socket, user) {
       queueController?.attachSocket(socket, user);
       matchSocketHandler?.attachSocket(socket, user);
+      matchLoadoutHandler?.attachSocket(socket, user);
       matchSubmissionHandler?.attachSocket(socket, user);
     },
     onDisconnect(socket, user) {
@@ -204,6 +207,14 @@ if (process.env.NODE_ENV !== 'test') {
       matchOrchestrator?.handleForfeit(evt);
     },
   });
+  matchLoadoutHandler = createMatchLoadoutHandler({
+    matchSocketHandler,
+    matchTimerManager,
+    matchRepository,
+    onBothLoadoutsLocked(evt) {
+      matchOrchestrator?.handleLoadoutsComplete(evt);
+    },
+  });
   eloPersistenceService = createEloPersistenceService({ dbPool: pool });
   missionService = createMissionService({ db: pool });
   matchOrchestrator = createMatchOrchestrator({
@@ -211,6 +222,7 @@ if (process.env.NODE_ENV !== 'test') {
     matchSocketHandler,
     matchTimerManager,
     matchSubmissionHandler,
+    matchLoadoutHandler,
     matchRepository,
     async onMatchFinalize({ matchId, winnerId, scores, session }) {
       const eloRes = await eloPersistenceService.persistMatchResult({
@@ -269,6 +281,7 @@ if (process.env.NODE_ENV !== 'test') {
 
   server.on('close', () => {
     matchmakingService?.stop();
+    matchLoadoutHandler?.cleanup();
     matchSubmissionHandler?.cleanup();
     matchTimerManager?.stopAll();
     matchSocketHandler?.cleanup();
@@ -289,6 +302,7 @@ export {
   matchSocketHandler,
   matchTimerManager,
   matchSubmissionHandler,
+  matchLoadoutHandler,
   matchOrchestrator,
   eloPersistenceService,
   missionService,

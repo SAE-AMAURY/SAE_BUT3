@@ -54,6 +54,9 @@ export class MatchLogger {
           grid.tacticalTiles.length > 0
             ? { tacticalTiles: grid.tacticalTiles.map((t) => ({ ...t })) }
             : {}),
+          ...(Array.isArray(grid?.portals) && grid.portals.length > 0
+            ? { portals: grid.portals.map((p) => ({ ...p })) }
+            : {}),
         },
         bots: bots.map((b) => ({
           id: b.id,
@@ -105,7 +108,15 @@ export class MatchLogger {
 
   logRoundEnvironment(
     roundNumber,
-    { safeZone, obstaclesActive, events = [], boardEntities = undefined } = {}
+    {
+      safeZone,
+      obstaclesActive,
+      events = [],
+      boardEntities = undefined,
+      upcomingDrops = undefined,
+      activeDrops = undefined,
+      portalStates = undefined,
+    } = {}
   ) {
     const round = this.startRound(roundNumber);
     if (typeof obstaclesActive === 'boolean') {
@@ -116,6 +127,15 @@ export class MatchLogger {
     }
     if (Array.isArray(boardEntities)) {
       round.boardEntities = boardEntities.map((e) => ({ ...e }));
+    }
+    if (Array.isArray(upcomingDrops)) {
+      round.upcomingDrops = upcomingDrops.map((d) => ({ ...d }));
+    }
+    if (Array.isArray(activeDrops)) {
+      round.activeDrops = activeDrops.map((d) => ({ ...d }));
+    }
+    if (Array.isArray(portalStates)) {
+      round.portalStates = portalStates.map((p) => ({ ...p }));
     }
     if (Array.isArray(events) && events.length > 0) {
       round.environmentEvents.push(

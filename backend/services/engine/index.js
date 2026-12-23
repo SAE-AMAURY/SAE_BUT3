@@ -6,10 +6,22 @@ import {
   DEFAULT_ENGINE_VERSION,
   ENGINE_VERSION_V2,
   MAX_ACTIONS_PER_TURN,
+  DROP_FIRST_ROUND,
+  DROP_SPAWN_INTERVAL,
+  DROP_TELEGRAPH_ROUNDS,
+  DROP_HEAL_AMOUNT,
+  DROP_TYPES,
   ACTION_COSTS,
   CLASS_SKILLS,
   isV2Engine,
 } from './CombatLoop.js';
+import {
+  REFERENCE_BOT_STRATEGIES,
+  DEFAULT_BALANCE_STRATEGIES,
+  createReferenceBotDecisionFn,
+  runBalanceSimulation as runBalanceSimulationCore,
+  formatBalanceReport,
+} from './balanceSimulator.js';
 import { MatchLogger } from './MatchLogger.js';
 import { getLineOfSightTrace, hasLineOfSight } from './lineOfSight.js';
 import { hashSeed, createSeededRng, nextInt } from './prng.js';
@@ -55,9 +67,18 @@ export {
   DEFAULT_ENGINE_VERSION,
   ENGINE_VERSION_V2,
   MAX_ACTIONS_PER_TURN,
+  DROP_FIRST_ROUND,
+  DROP_SPAWN_INTERVAL,
+  DROP_TELEGRAPH_ROUNDS,
+  DROP_HEAL_AMOUNT,
+  DROP_TYPES,
   ACTION_COSTS,
   CLASS_SKILLS,
   isV2Engine,
+  REFERENCE_BOT_STRATEGIES,
+  DEFAULT_BALANCE_STRATEGIES,
+  createReferenceBotDecisionFn,
+  formatBalanceReport,
   getLineOfSightTrace,
   hasLineOfSight,
   hashSeed,
@@ -141,6 +162,7 @@ export function simulateMatch({
     });
   }
 
+  const resolvedMapSeed = effectiveGridOptions.mapSeed ?? mapSeed;
   const grid = new Grid(effectiveGridOptions);
   const combat = new CombatLoop({
     grid,
@@ -149,10 +171,10 @@ export function simulateMatch({
     maxRounds,
     engineVersion,
     suddenDeath: suddenDeathConfig,
+    mapSeed: resolvedMapSeed,
   });
   combat.initCombat();
 
-  const resolvedMapSeed = effectiveGridOptions.mapSeed ?? mapSeed;
   const logger = new MatchLogger({ matchId });
   logger.startMatch({
     matchId,
@@ -263,6 +285,12 @@ export function simulateMatch({
           suddenDeathActive:
             suddenDeathConfig.enabled &&
             roundNumber >= suddenDeathConfig.startRound,
+          ...(isV2
+            ? {
+                activeDrops: combat.activeDrops.map((d) => ({ ...d })),
+                upcomingDrops: combat.upcomingDrops.map((d) => ({ ...d })),
+              }
+            : {}),
         }) || { type: 'PASS' };
       } catch {
         action = { type: 'PASS' };
@@ -416,4 +444,14 @@ export function simulateMatch({
     winner: combat.winner,
     finishReason: combat.finishReason,
   };
+}
+
+/**
+ * Lance une simulation d'équilibrage v2.0 (défaut 500 matchs) via simulateMatch.
+ */
+export function runBalanceSimulation(options = {}) {
+  return runBalanceSimulationCore({
+    simulateMatchFn: simulateMatch,
+    ...options,
+  });
 }

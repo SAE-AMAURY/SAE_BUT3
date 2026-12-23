@@ -1,5 +1,10 @@
 import { createMatchRepository } from './matchRepository.js';
-import { generateSymmetricMap } from './engine/mapGenerator.js';
+import {
+  generateSymmetricMap,
+  generateV2Map,
+  V2_MAP_LIMITS,
+} from './engine/mapGenerator.js';
+import { isV2Engine } from './engine/CombatLoop.js';
 
 export const DEFAULT_MATCHMAKING_CONFIG = Object.freeze({
   baseEloRange: 100,
@@ -143,7 +148,7 @@ export function findBestMatchPair(
  * Construit le payload `match:found` conforme à v1-contracts.md §1.3 pour un joueur.
  */
 export function buildMatchFoundPayload({ match, self, opponent, map }) {
-  return {
+  const payload = {
     matchId: match.match_id,
     opponent: {
       player_id: opponent.playerId,
@@ -168,6 +173,27 @@ export function buildMatchFoundPayload({ match, self, opponent, map }) {
       winsRequired: 2,
     },
   };
+
+  if (isV2Engine(match?.engine_version)) {
+    payload.engineVersion = match.engine_version;
+    if (map.template) {
+      payload.map.template = map.template;
+    }
+    if (map.mapSeed !== undefined) {
+      payload.map.mapSeed = map.mapSeed;
+    }
+    if (map.spawns) {
+      payload.map.spawns = map.spawns;
+    }
+    if (Array.isArray(map.portals)) {
+      payload.map.portals = map.portals;
+    }
+    if (Array.isArray(map.tacticalTiles)) {
+      payload.map.tacticalTiles = map.tacticalTiles;
+    }
+  }
+
+  return payload;
 }
 
 /**
@@ -184,8 +210,10 @@ export function createMatchmakingService({
   now = () => Date.now(),
   config = {},
   env = process.env,
+  engineVersion = '1.0.0',
 } = {}) {
   const resolvedConfig = resolveMatchmakingConfig(env, config);
+  const useV2 = isV2Engine(engineVersion);
   let pairingInProgress = false;
   let pendingResweep = false;
   let sweepTimer = null;
@@ -236,18 +264,39 @@ export function createMatchmakingService({
         break;
       }
 
-      const rawMap = mapGenerator({
-        width: 10,
-        height: 6,
-        obstacleRatio: 0.15,
-        symmetry: 'central',
-      });
-      const mapConfig = {
-        width: rawMap.width,
-        height: rawMap.height,
-        symmetry: rawMap.symmetry ?? 'central',
-        obstacles: Array.isArray(rawMap.obstacles) ? rawMap.obstacles : [],
-      };
+      let mapConfig;
+      if (useV2) {
+        const rawV2 = generateV2Map({
+          width: V2_MAP_LIMITS.defaultWidth,
+          height: V2_MAP_LIMITS.defaultHeight,
+          template: 'central_pillars',
+          mapSeed: Math.floor(Math.random() * 0xffffffff) + 1,
+        });
+        mapConfig = {
+          width: rawV2.width,
+          height: rawV2.height,
+          template: rawV2.template,
+          symmetry: rawV2.symmetry,
+          mapSeed: rawV2.mapSeed,
+          obstacles: rawV2.obstacles,
+          spawns: rawV2.spawns,
+          portals: rawV2.portals,
+          tacticalTiles: rawV2.tacticalTiles,
+        };
+      } else {
+        const rawMap = mapGenerator({
+          width: 10,
+          height: 6,
+          obstacleRatio: 0.15,
+          symmetry: 'central',
+        });
+        mapConfig = {
+          width: rawMap.width,
+          height: rawMap.height,
+          symmetry: rawMap.symmetry ?? 'central',
+          obstacles: Array.isArray(rawMap.obstacles) ? rawMap.obstacles : [],
+        };
+      }
 
       let match;
       try {
@@ -258,8 +307,9 @@ export function createMatchmakingService({
           p2ClassId: player2.classId,
           p1EloBefore: player1.eloRank,
           p2EloBefore: player2.eloRank,
-          status: 'CODING',
+          status: useV2 ? 'LOADOUT' : 'CODING',
           mapConfig,
+          ...(useV2 ? { engineVersion } : {}),
         });
       } catch (err) {
         restorePair(removed);

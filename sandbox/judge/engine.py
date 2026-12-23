@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 import time
 
+from .prng import create_seeded_rng, hash_seed
 from .spells import (
     ARCHETYPES_V2,
     COLLISION_DAMAGE_PER_CELL,
@@ -15,6 +16,11 @@ from .spells import (
 DEFAULT_ENGINE_VERSION = '1.0.0'
 ENGINE_VERSION_V2 = '2.0.0'
 MAX_ACTIONS_PER_TURN = 12
+DROP_FIRST_ROUND = 3
+DROP_SPAWN_INTERVAL = 4
+DROP_TELEGRAPH_ROUNDS = 2
+DROP_HEAL_AMOUNT = 25
+DROP_TYPES = ('HEAL_ORB', 'ENERGY_BOOST', 'POWER_CELL', 'SHIELD_ORB')
 
 
 def is_v2_engine(engine_version=DEFAULT_ENGINE_VERSION):
@@ -279,7 +285,15 @@ def has_line_of_sight(pos_a, pos_b, width=None, height=None, is_obstacle=None):
 class Grid:
     """Grille tactique 2D."""
 
-    def __init__(self, width=10, height=10, obstacles=None, spawns=None, tactical_tiles=None):
+    def __init__(
+        self,
+        width=10,
+        height=10,
+        obstacles=None,
+        spawns=None,
+        tactical_tiles=None,
+        portals=None,
+    ):
         if (
             not isinstance(width, int)
             or isinstance(width, bool)
@@ -307,6 +321,24 @@ class Grid:
         self.tactical_tile_map = {
             (t['x'], t['y']): t for t in self.tactical_tiles
         }
+        self.portals = [
+            {
+                'id': p['id'],
+                'pairId': p.get('pairId', p['id']),
+                'x': int(p['x']),
+                'y': int(p['y']),
+                'linkedPortalId': p.get('linkedPortalId'),
+                'cooldownTurns': int(p.get('cooldownTurns', 2)),
+                'remainingCooldown': int(p.get('remainingCooldown', 0)),
+            }
+            for p in (portals or [])
+            if isinstance(p, dict)
+            and isinstance(p.get('id'), str)
+            and isinstance(p.get('x'), int)
+            and isinstance(p.get('y'), int)
+        ]
+        self.portal_map = {(p['x'], p['y']): p for p in self.portals}
+        self.portal_by_id = {p['id']: p for p in self.portals}
         self.board_entities = []
         if (
             isinstance(spawns, dict)
@@ -343,6 +375,12 @@ class Grid:
 
     def get_tactical_tile_at(self, x, y):
         return self.tactical_tile_map.get((x, y))
+
+    def get_portal_at(self, x, y):
+        return self.portal_map.get((x, y))
+
+    def get_portal_by_id(self, portal_id):
+        return self.portal_by_id.get(portal_id)
 
     def is_high_ground(self, pos):
         if not isinstance(pos, dict):
@@ -493,6 +531,8 @@ class Grid:
         }
         if self.tactical_tiles:
             snap['tacticalTiles'] = [dict(t) for t in self.tactical_tiles]
+        if self.portals:
+            snap['portals'] = [dict(p) for p in self.portals]
         if self.board_entities:
             snap['boardEntities'] = [dict(e) for e in self.board_entities]
         return snap
@@ -511,6 +551,7 @@ class CombatLoop:
         max_mp=3,
         engine_version=DEFAULT_ENGINE_VERSION,
         sudden_death=None,
+        map_seed=None,
     ):
         self.grid = grid
         self.bot1 = bot1
@@ -518,6 +559,7 @@ class CombatLoop:
         self.max_rounds = max_rounds
         self.engine_version = engine_version or DEFAULT_ENGINE_VERSION
         self.is_v2 = is_v2_engine(self.engine_version)
+        self.map_seed = map_seed
         self.max_ap = 6 if (self.is_v2 and max_ap == 3) else max_ap
         self.max_mp = max_mp
         effective_sd = (
@@ -538,6 +580,11 @@ class CombatLoop:
         }
         self._last_environment_round = 0
         self._entity_seq = 0
+        self._drop_seq = 0
+        seed_label = '{0}:drops'.format(self.map_seed if self.map_seed is not None else 1)
+        self._drop_rng = create_seeded_rng(hash_seed(seed_label))
+        self.active_drops = []
+        self.upcoming_drops = []
         self.pending_transition_events = []
         self.pending_environment_events = []
 
@@ -553,6 +600,8 @@ class CombatLoop:
             else None
         )
         self.grid.board_entities = []
+        for portal in getattr(self.grid, 'portals', []):
+            portal['remainingCooldown'] = 0
         self.grid.set_initial_positions(self.bot1, self.bot2, spawns)
         self.round_number = 1
         self.status = 'IN_PROGRESS'
@@ -568,6 +617,11 @@ class CombatLoop:
         }
         self._last_environment_round = 0
         self._entity_seq = 0
+        self._drop_seq = 0
+        seed_label = '{0}:drops'.format(self.map_seed if self.map_seed is not None else 1)
+        self._drop_rng = create_seeded_rng(hash_seed(seed_label))
+        self.active_drops = []
+        self.upcoming_drops = []
         self.pending_transition_events = []
         self.pending_environment_events = []
 
@@ -599,18 +653,42 @@ class CombatLoop:
 
         self._last_environment_round = self.round_number
         events = self.consume_environment_events()
+        sd_active = (
+            self.sudden_death['enabled']
+            and self.round_number >= self.sudden_death['startRound']
+        )
 
-        if (
-            not self.sudden_death['enabled']
-            or self.round_number < self.sudden_death['startRound']
-        ):
+        if self.is_v2:
+            self._tick_portals(events)
+            self._activate_due_drops(events)
+            if not sd_active:
+                self._maybe_telegraph_drops(events)
+
+        def _v2_extras():
+            if not self.is_v2:
+                return {}
             return {
+                'upcomingDrops': [dict(d) for d in self.upcoming_drops],
+                'activeDrops': [dict(d) for d in self.active_drops],
+                'portalStates': [
+                    {
+                        'id': p['id'],
+                        'remainingCooldown': p.get('remainingCooldown', 0),
+                    }
+                    for p in getattr(self.grid, 'portals', [])
+                ],
+            }
+
+        if not sd_active:
+            out = {
                 'roundNumber': self.round_number,
                 'suddenDeathActive': False,
                 'obstaclesActive': self.obstacles_active,
                 'safeZone': dict(self.safe_zone),
                 'events': events,
             }
+            out.update(_v2_extras())
+            return out
 
         if self.round_number == self.sudden_death['startRound']:
             events.append(
@@ -657,13 +735,210 @@ class CombatLoop:
 
         self.check_win_conditions()
 
-        return {
+        out = {
             'roundNumber': self.round_number,
             'suddenDeathActive': True,
             'obstaclesActive': self.obstacles_active,
             'safeZone': dict(self.safe_zone),
             'events': events,
         }
+        out.update(_v2_extras())
+        return out
+
+    def _tick_portals(self, events):
+        for portal in getattr(self.grid, 'portals', []):
+            if portal.get('remainingCooldown', 0) > 0:
+                portal['remainingCooldown'] -= 1
+                events.append(
+                    {
+                        'type': 'PORTAL_COOLDOWN_TICK',
+                        'portalId': portal['id'],
+                        'remainingCooldown': portal['remainingCooldown'],
+                    }
+                )
+
+    def _activate_due_drops(self, events):
+        remaining = []
+        for drop in self.upcoming_drops:
+            if drop['activatesAtRound'] <= self.round_number:
+                active = dict(drop)
+                active.pop('activatesAtRound', None)
+                active['spawnedRound'] = self.round_number
+                self.active_drops.append(active)
+                events.append({'type': 'DROP_SPAWNED', 'drop': dict(active)})
+                occupant = self.grid.get_bot_at(active['x'], active['y'])
+                if occupant and occupant.get('isAlive'):
+                    self._check_and_pickup_drop(occupant, events)
+            else:
+                remaining.append(drop)
+        self.upcoming_drops = remaining
+
+    def _maybe_telegraph_drops(self, events):
+        if self.round_number < DROP_FIRST_ROUND:
+            return
+        if (self.round_number - DROP_FIRST_ROUND) % DROP_SPAWN_INTERVAL != 0:
+            return
+
+        w = self.grid.width
+        h = self.grid.height
+        blocked = {(o['x'], o['y']) for o in self.grid.obstacles}
+        for p in getattr(self.grid, 'portals', []):
+            blocked.add((p['x'], p['y']))
+        for d in self.active_drops:
+            blocked.add((d['x'], d['y']))
+        for d in self.upcoming_drops:
+            blocked.add((d['x'], d['y']))
+        if self.grid.spawns:
+            for key in ('p1', 'p2'):
+                sp = self.grid.spawns.get(key)
+                if sp:
+                    blocked.add((sp['x'], sp['y']))
+
+        seen = set()
+        candidates = []
+        for y in range(h):
+            for x in range(w):
+                k1 = (x, y)
+                if k1 in seen:
+                    continue
+                sx = w - 1 - x
+                sy = h - 1 - y
+                k2 = (sx, sy)
+                seen.add(k1)
+                seen.add(k2)
+                if k1 in blocked or k2 in blocked:
+                    continue
+                if k1 == k2:
+                    candidates.append([{'x': x, 'y': y}])
+                else:
+                    candidates.append([{'x': x, 'y': y}, {'x': sx, 'y': sy}])
+
+        if not candidates:
+            return
+        pair_idx = int(self._drop_rng() * len(candidates))
+        chosen_pair = candidates[pair_idx]
+        type_idx = int(self._drop_rng() * len(DROP_TYPES))
+        drop_type = DROP_TYPES[type_idx]
+        energy_bonus = None
+        if drop_type == 'ENERGY_BOOST':
+            energy_bonus = {'ap': 2, 'mp': 0} if self._drop_rng() < 0.5 else {'ap': 0, 'mp': 1}
+
+        activates_at = self.round_number + DROP_TELEGRAPH_ROUNDS
+        for pos in chosen_pair:
+            self._drop_seq += 1
+            drop = {
+                'id': 'drop_{0}_{1}'.format(self.round_number, self._drop_seq),
+                'type': drop_type,
+                'x': pos['x'],
+                'y': pos['y'],
+                'activatesAtRound': activates_at,
+            }
+            if energy_bonus is not None:
+                drop['bonus'] = dict(energy_bonus)
+            self.upcoming_drops.append(drop)
+            events.append({'type': 'DROP_TELEGRAPHED', 'drop': dict(drop)})
+
+    def _check_and_pickup_drop(self, bot, events=None):
+        if not self.is_v2 or not bot.get('isAlive') or not bot.get('position'):
+            return False
+        bx = bot['position']['x']
+        by = bot['position']['y']
+        found_idx = -1
+        for i, d in enumerate(self.active_drops):
+            if d['x'] == bx and d['y'] == by:
+                found_idx = i
+                break
+        if found_idx == -1:
+            return False
+
+        drop = self.active_drops.pop(found_idx)
+        if events is not None:
+            evt = {
+                'type': 'DROP_PICKED',
+                'botId': bot['id'],
+                'dropId': drop['id'],
+                'dropType': drop['type'],
+                'x': drop['x'],
+                'y': drop['y'],
+            }
+            if 'bonus' in drop:
+                evt['bonus'] = dict(drop['bonus'])
+            events.append(evt)
+
+        if drop['type'] == 'HEAL_ORB':
+            healed = min(bot['maxHp'] - bot['hp'], DROP_HEAL_AMOUNT)
+            bot['hp'] += healed
+            if events is not None:
+                events.append(
+                    {
+                        'type': 'HEAL_APPLIED',
+                        'targetId': bot['id'],
+                        'amount': healed,
+                        'remainingHp': bot['hp'],
+                    }
+                )
+        elif drop['type'] == 'ENERGY_BOOST':
+            bonus = drop.get('bonus') or {'ap': 2, 'mp': 0}
+            bot['apBonusNextTurn'] = bot.get('apBonusNextTurn', 0) + bonus.get('ap', 0)
+            bot['mpBonusNextTurn'] = bot.get('mpBonusNextTurn', 0) + bonus.get('mp', 0)
+        elif drop['type'] == 'POWER_CELL':
+            self.apply_status(
+                bot,
+                {'type': 'DAMAGE_BOOST', 'ratio': 0.25, 'remainingTurns': 99},
+                events,
+            )
+        elif drop['type'] == 'SHIELD_ORB':
+            self.apply_status(
+                bot,
+                {'type': 'SHIELD', 'ratio': 0.5, 'remainingTurns': 1},
+                events,
+            )
+        return True
+
+    def _check_and_trigger_portal(self, bot, events=None):
+        if not self.is_v2 or not bot.get('isAlive') or not bot.get('position'):
+            return False
+        portal = self.grid.get_portal_at(bot['position']['x'], bot['position']['y'])
+        if not portal or portal.get('remainingCooldown', 0) > 0:
+            return False
+        linked = self.grid.get_portal_by_id(portal.get('linkedPortalId'))
+        if not linked:
+            return False
+
+        if not self.grid.is_cell_free(linked['x'], linked['y']):
+            if events is not None:
+                events.append(
+                    {
+                        'type': 'PORTAL_BLOCKED',
+                        'botId': bot['id'],
+                        'fromPortalId': portal['id'],
+                        'toPortalId': linked['id'],
+                        'reason': 'CELL_OCCUPIED',
+                    }
+                )
+            return False
+
+        from_pos = dict(bot['position'])
+        self.grid.teleport_bot(bot['id'], {'x': linked['x'], 'y': linked['y']})
+        cd = portal.get('cooldownTurns', 2)
+        portal['remainingCooldown'] = cd
+        linked['remainingCooldown'] = cd
+
+        if events is not None:
+            events.append(
+                {
+                    'type': 'PORTAL_USED',
+                    'botId': bot['id'],
+                    'fromPortalId': portal['id'],
+                    'toPortalId': linked['id'],
+                    'from': from_pos,
+                    'to': {'x': linked['x'], 'y': linked['y']},
+                    'cooldownTurns': cd,
+                }
+            )
+        self._check_and_trigger_trap(bot, events)
+        self._check_and_pickup_drop(bot, events)
+        return True
 
     def _setup_bot_stats(self, bot):
         cls_name = bot.get('class') or 'Custom'
@@ -1037,6 +1312,9 @@ class CombatLoop:
             self.grid.force_move_bot(target['id'], {'x': nx, 'y': ny})
             moved += 1
             self._check_and_trigger_trap(target, events)
+            self._check_and_pickup_drop(target, events)
+            if self._check_and_trigger_portal(target, events):
+                break
 
         if moved > 0 and events is not None:
             events.append(
@@ -1403,6 +1681,9 @@ class CombatLoop:
                         break
                     steps_moved += 1
                     self._check_and_trigger_trap(bot, events)
+                    self._check_and_pickup_drop(bot, events)
+                    if self._check_and_trigger_portal(bot, events):
+                        break
                 bot['direction'] = direction
                 if steps_moved > 0:
                     events.append(
@@ -1448,6 +1729,8 @@ class CombatLoop:
                     }
                 )
                 self._check_and_trigger_trap(bot, events)
+                self._check_and_pickup_drop(bot, events)
+                self._check_and_trigger_portal(bot, events)
             elif eff_type == 'DAMAGE':
                 aoe = spell.get('aoe') or {}
                 if aoe.get('shape') and aoe['shape'] != 'none':
@@ -1682,6 +1965,8 @@ class CombatLoop:
             if self.is_v2:
                 bot['mp'] -= cost
                 self._check_and_trigger_trap(bot, events)
+                self._check_and_pickup_drop(bot, events)
+                self._check_and_trigger_portal(bot, events)
             else:
                 bot['ap'] -= cost
             if direction:
@@ -1974,6 +2259,8 @@ class MatchLogger:
             grid_meta['symmetry'] = symmetry
         if grid.tactical_tiles:
             grid_meta['tacticalTiles'] = [dict(t) for t in grid.tactical_tiles]
+        if getattr(grid, 'portals', None):
+            grid_meta['portals'] = [dict(p) for p in grid.portals]
 
         metadata = {
             'engineVersion': engine_version or DEFAULT_ENGINE_VERSION,
@@ -2046,6 +2333,18 @@ class MatchLogger:
         if isinstance(env_result.get('boardEntities'), list):
             round_entry['boardEntities'] = [
                 dict(e) for e in env_result['boardEntities']
+            ]
+        if isinstance(env_result.get('upcomingDrops'), list):
+            round_entry['upcomingDrops'] = [
+                dict(d) for d in env_result['upcomingDrops']
+            ]
+        if isinstance(env_result.get('activeDrops'), list):
+            round_entry['activeDrops'] = [
+                dict(d) for d in env_result['activeDrops']
+            ]
+        if isinstance(env_result.get('portalStates'), list):
+            round_entry['portalStates'] = [
+                dict(p) for p in env_result['portalStates']
             ]
         for evt in env_result.get('events') or []:
             copy_evt = dict(evt)
