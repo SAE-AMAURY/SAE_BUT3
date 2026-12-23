@@ -9,8 +9,24 @@ CREATE TABLE IF NOT EXISTS "user" (
     email VARCHAR(255) NOT NULL UNIQUE,
     password VARCHAR(255) NOT NULL,
     elo_rank INT NOT NULL DEFAULT 1000,
-    selected_class_id INT
+    selected_class_id INT,
+    is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
+    deleted_at TIMESTAMP,
+    token_revoked_before TIMESTAMP
 );
+
+-- 1b. Table: REFRESH_TOKEN (Sessions JWT & révocation - Issue #170)
+CREATE TABLE IF NOT EXISTS refresh_token (
+    token_id SERIAL PRIMARY KEY,
+    player_id INT NOT NULL REFERENCES "user"(player_id) ON DELETE CASCADE,
+    token_hash VARCHAR(64) NOT NULL UNIQUE,
+    expires_at TIMESTAMP NOT NULL,
+    revoked_at TIMESTAMP,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_refresh_token_player_id ON refresh_token (player_id);
+CREATE INDEX IF NOT EXISTS idx_refresh_token_expires_at ON refresh_token (expires_at);
 
 -- 2. Table: CLASS (sans clé étrangère requise initialement pour éviter la dépendance circulaire)
 CREATE TABLE IF NOT EXISTS class (

@@ -3,8 +3,16 @@ import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { pool } from '../db/pool.js';
 import { authenticateToken, JWT_SECRET } from '../middleware/auth.js';
+import {
+  createAuthSessionService,
+  signAccessToken,
+} from '../services/authSessionService.js';
 
 const router = Router();
+const defaultSessionService = createAuthSessionService({
+  db: pool,
+  jwtSecret: JWT_SECRET,
+});
 const MAX_PASSWORD_LENGTH = 128;
 const MAX_IDENTIFIER_LENGTH = 255;
 
@@ -88,12 +96,11 @@ router.post('/register', async (req, res) => {
       [newUser.player_id]
     );
 
-    // Generate JWT
-    const token = jwt.sign(
-      { player_id: newUser.player_id, username: newUser.username },
-      JWT_SECRET,
-      { expiresIn: '24h' }
-    );
+    // Generate JWT with unique jti
+    const token = signAccessToken(newUser, {
+      jwtSecret: JWT_SECRET,
+      expiresIn: '24h',
+    });
 
     return res.status(201).json({
       message: 'Compte créé avec succès.',
@@ -137,11 +144,11 @@ router.post('/login', async (req, res) => {
   try {
     // Query user by username or email
     const result = await pool.query(
-      'SELECT player_id, username, email, password, elo_rank FROM "user" WHERE username = $1 OR email = $1',
+      'SELECT player_id, username, email, password, elo_rank, is_deleted FROM "user" WHERE username = $1 OR email = $1',
       [cleanIdentifier]
     );
 
-    if (result.rows.length === 0) {
+    if (result.rows.length === 0 || result.rows[0].is_deleted) {
       return res.status(401).json({ error: 'Identifiants invalides.' });
     }
 
@@ -152,12 +159,11 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ error: 'Identifiants invalides.' });
     }
 
-    // Generate JWT
-    const token = jwt.sign(
-      { player_id: user.player_id, username: user.username },
-      JWT_SECRET,
-      { expiresIn: '24h' }
-    );
+    // Generate JWT with unique jti
+    const token = signAccessToken(user, {
+      jwtSecret: JWT_SECRET,
+      expiresIn: '24h',
+    });
 
     return res.json({
       message: 'Connexion réussie.',
@@ -211,5 +217,111 @@ router.get('/me', authenticateToken, async (req, res) => {
       .json({ error: 'Erreur lors de la récupération du profil.' });
   }
 });
+
+/**
+ * Handler POST /auth/refresh (Issue #170).
+ */
+export function createRefreshHandler(sessionService = defaultSessionService) {
+  return async (req, res) => {
+    const { refreshToken } = req.body ?? {};
+    if (typeof refreshToken !== 'string' || !refreshToken.trim()) {
+      return res.status(400).json({ error: 'refreshToken obligatoire.' });
+    }
+    try {
+      const rotated = await sessionService.rotateRefreshToken(refreshToken);
+      if (!rotated) {
+        return res
+          .status(401)
+          .json({ error: 'Refresh token invalide, expiré ou révoqué.' });
+      }
+      return res.status(200).json(rotated);
+    } catch (error) {
+      if (process.env.NODE_ENV !== 'test') {
+        console.error('Erreur POST /auth/refresh:', error);
+      }
+      return res
+        .status(500)
+        .json({ error: 'Erreur interne lors du renouvellement de session.' });
+    }
+  };
+}
+
+/**
+ * Handler POST /auth/logout (Issue #170).
+ */
+export function createLogoutHandler(sessionService = defaultSessionService) {
+  return async (req, res) => {
+    try {
+      await sessionService.revokeSession({
+        rawRefreshToken: req.body?.refreshToken ?? null,
+        decodedAccessToken: req.user ?? null,
+      });
+      return res.status(200).json({ message: 'Déconnexion effectuée.' });
+    } catch (error) {
+      if (process.env.NODE_ENV !== 'test') {
+        console.error('Erreur POST /auth/logout:', error);
+      }
+      return res
+        .status(500)
+        .json({ error: 'Erreur interne lors de la déconnexion.' });
+    }
+  };
+}
+
+/**
+ * Handler POST /auth/logout-all (Issue #170).
+ */
+export function createLogoutAllHandler(sessionService = defaultSessionService) {
+  return async (req, res) => {
+    try {
+      await sessionService.revokeAllSessions(req.user.player_id);
+      return res
+        .status(200)
+        .json({ message: 'Toutes les sessions ont été révoquées.' });
+    } catch (error) {
+      if (process.env.NODE_ENV !== 'test') {
+        console.error('Erreur POST /auth/logout-all:', error);
+      }
+      return res
+        .status(500)
+        .json({ error: 'Erreur interne lors de la révocation des sessions.' });
+    }
+  };
+}
+
+/**
+ * Handler DELETE /auth/account et /api/account (RGPD - Issue #170).
+ */
+export function createDeleteAccountHandler(
+  sessionService = defaultSessionService
+) {
+  return async (req, res) => {
+    try {
+      const outcome = await sessionService.anonymizeAccount(req.user.player_id);
+      if (!outcome.anonymized) {
+        const status = outcome.reason === 'NOT_FOUND' ? 404 : 409;
+        return res
+          .status(status)
+          .json({ error: 'Compte introuvable ou déjà supprimé.' });
+      }
+      return res.status(200).json({
+        message: 'Compte supprimé et données personnelles anonymisées.',
+        ...outcome,
+      });
+    } catch (error) {
+      if (process.env.NODE_ENV !== 'test') {
+        console.error('Erreur DELETE /account:', error);
+      }
+      return res
+        .status(500)
+        .json({ error: 'Erreur interne lors de la suppression du compte.' });
+    }
+  };
+}
+
+router.post('/refresh', createRefreshHandler());
+router.post('/logout', authenticateToken, createLogoutHandler());
+router.post('/logout-all', authenticateToken, createLogoutAllHandler());
+router.delete('/account', authenticateToken, createDeleteAccountHandler());
 
 export default router;

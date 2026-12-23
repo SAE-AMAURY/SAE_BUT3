@@ -32,6 +32,8 @@ import { createMatchLoadoutHandler } from './services/matchLoadoutHandler.js';
 import { createMatchOrchestrator } from './services/matchOrchestrator.js';
 import { createEloPersistenceService } from './services/eloPersistenceService.js';
 import { createMissionService } from './services/missionService.js';
+import { isSandboxEnabled } from './services/sandboxConfig.js';
+import { createSandboxService } from './services/sandboxService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -289,6 +291,13 @@ if (process.env.NODE_ENV !== 'test') {
 
   server.listen(PORT, () => {
     console.log(`Backend opérationnel sur http://localhost:${PORT}`);
+    if (isSandboxEnabled()) {
+      createSandboxService()
+        .reapOrphanContainers()
+        .catch((err) => {
+          console.error('Erreur reaper conteneurs sandbox:', err.message);
+        });
+    }
   });
 }
 

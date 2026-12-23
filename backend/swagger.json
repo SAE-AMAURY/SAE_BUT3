@@ -961,6 +961,47 @@
         }
       }
     },
+    "/auth/refresh": {
+      "post": {
+        "summary": "Renouveler la session via rotation du refresh token",
+        "responses": {
+          "200": { "description": "Nouvelle paire access/refresh token" },
+          "400": { "description": "refreshToken manquant" },
+          "401": { "description": "Refresh token invalide, expiré ou révoqué" }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "summary": "Révoquer la session courante (access token jti et refresh token)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Déconnexion effectuée" },
+          "401": { "description": "Token manquant" }
+        }
+      }
+    },
+    "/auth/logout-all": {
+      "post": {
+        "summary": "Révoquer toutes les sessions actives du joueur",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Toutes les sessions révoquées" },
+          "401": { "description": "Token manquant" }
+        }
+      }
+    },
+    "/api/account": {
+      "delete": {
+        "summary": "Supprimer le compte (anonymisation RGPD sans casser l'historique ELO)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Compte anonymisé" },
+          "404": { "description": "Compte introuvable" },
+          "409": { "description": "Compte déjà supprimé" }
+        }
+      }
+    },
     "/api/matches/{id}/review": {
       "get": {
         "summary": "Bilan Game Review automatisé calculé depuis le replay_log du match",
