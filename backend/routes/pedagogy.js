@@ -461,14 +461,25 @@ export function createGetSkillTreeHandler(db = pool) {
 }
 
 const router = Router();
-router.use(authenticateToken);
 
-router.get('/tutorials', createListTutorialsHandler());
-router.post('/tutorials/:id/validate', createValidateTutorialHandler());
-router.get('/campaign/bosses', createListBossesHandler());
-router.post('/campaign/bosses/:id/challenge', createChallengeBossHandler());
-router.get('/puzzles/daily', createGetDailyPuzzleHandler());
-router.post('/puzzles/daily/submit', createSubmitDailyPuzzleHandler());
-router.get('/skill-tree', createGetSkillTreeHandler());
+router.get('/tutorials', authenticateToken, createListTutorialsHandler());
+router.post(
+  '/tutorials/:id/validate',
+  authenticateToken,
+  createValidateTutorialHandler()
+);
+router.get('/campaign/bosses', authenticateToken, createListBossesHandler());
+router.post(
+  '/campaign/bosses/:id/challenge',
+  authenticateToken,
+  createChallengeBossHandler()
+);
+router.get('/puzzles/daily', authenticateToken, createGetDailyPuzzleHandler());
+router.post(
+  '/puzzles/daily/submit',
+  authenticateToken,
+  createSubmitDailyPuzzleHandler()
+);
+router.get('/skill-tree', authenticateToken, createGetSkillTreeHandler());
 
 export default router;
