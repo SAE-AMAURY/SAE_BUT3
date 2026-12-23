@@ -3,10 +3,10 @@ import { pool } from '../db/pool.js';
 import { authenticateToken } from '../middleware/auth.js';
 
 const CLASS_COLUMNS =
-  'class_id, name, description, base_health, base_range, base_damage, base_action_points, available_functions, required_mission_id';
+  'class_id, name, description, role, icon, base_health, base_range, base_damage, base_action_points, base_movement_points, spells, available_functions, required_mission_id';
 
 const PREFIXED_CLASS_COLUMNS =
-  'c.class_id, c.name, c.description, c.base_health, c.base_range, c.base_damage, c.base_action_points, c.available_functions, c.required_mission_id';
+  'c.class_id, c.name, c.description, c.role, c.icon, c.base_health, c.base_range, c.base_damage, c.base_action_points, c.base_movement_points, c.spells, c.available_functions, c.required_mission_id';
 
 function parsePositiveInt(value) {
   if (value === undefined || value === null) {
@@ -41,7 +41,13 @@ function parseAvailableFunctions(raw) {
  * Formate une ligne SQL de la table `class` pour l'API REST.
  */
 export function formatClassRow(row) {
-  return {
+  const hasV2Columns =
+    row.base_movement_points !== undefined ||
+    row.role !== undefined ||
+    row.icon !== undefined ||
+    row.spells !== undefined;
+
+  const base = {
     class_id: row.class_id,
     name: row.name,
     description: row.description ?? '',
@@ -57,6 +63,22 @@ export function formatClassRow(row) {
     },
     available_functions: parseAvailableFunctions(row.available_functions),
     required_mission_id: row.required_mission_id ?? null,
+  };
+
+  if (!hasV2Columns) {
+    return base;
+  }
+
+  return {
+    ...base,
+    role: row.role ?? '',
+    icon: row.icon ?? '',
+    base_movement_points: row.base_movement_points ?? 3,
+    stats: {
+      ...base.stats,
+      movement_points: row.base_movement_points ?? 3,
+    },
+    spells: parseAvailableFunctions(row.spells),
   };
 }
 

@@ -1,6 +1,7 @@
 import { pool } from '../db/pool.js';
 
 export const MATCH_STATUSES = Object.freeze([
+  'LOADOUT',
   'CODING',
   'SIMULATING',
   'INTERMISSION',
@@ -28,7 +29,8 @@ const MATCH_COLUMNS = `
   match_id, player_1_id, player_2_id, score_p1, score_p2,
   status, current_round, winner_id, p1_class_id, p2_class_id,
   p1_elo_before, p2_elo_before, p1_elo_delta, p2_elo_delta,
-  map_config, engine_version, match_date, finished_at
+  map_config, engine_version, p1_loadout, p2_loadout,
+  match_date, finished_at
 `.trim();
 
 const ROUND_COLUMNS = `
@@ -81,6 +83,8 @@ export function createMatchRepository(db = pool) {
       status = 'CODING',
       mapConfig = {},
       engineVersion = DEFAULT_ENGINE_VERSION,
+      p1Loadout = [],
+      p2Loadout = [],
     }) {
       const p1 = assertPositiveInt(player1Id, 'player1Id');
       const p2 = assertPositiveInt(player2Id, 'player2Id');
@@ -92,14 +96,16 @@ export function createMatchRepository(db = pool) {
       const safeP1Class = assertOptionalPositiveInt(p1ClassId, 'p1ClassId');
       const safeP2Class = assertOptionalPositiveInt(p2ClassId, 'p2ClassId');
       const safeEngineVersion = normalizeEngineVersion(engineVersion);
+      const safeP1Loadout = Array.isArray(p1Loadout) ? p1Loadout : [];
+      const safeP2Loadout = Array.isArray(p2Loadout) ? p2Loadout : [];
 
       const result = await db.query(
         `INSERT INTO match (
            player_1_id, player_2_id, p1_class_id, p2_class_id,
            status, current_round, p1_elo_before, p2_elo_before,
-           map_config, engine_version
+           map_config, engine_version, p1_loadout, p2_loadout
          )
-         VALUES ($1, $2, $3, $4, $5, 1, $6, $7, $8::jsonb, $9)
+         VALUES ($1, $2, $3, $4, $5, 1, $6, $7, $8::jsonb, $9, $10::jsonb, $11::jsonb)
          RETURNING ${MATCH_COLUMNS}`,
         [
           p1,
@@ -111,9 +117,30 @@ export function createMatchRepository(db = pool) {
           p2EloBefore,
           JSON.stringify(mapConfig ?? {}),
           safeEngineVersion,
+          JSON.stringify(safeP1Loadout),
+          JSON.stringify(safeP2Loadout),
         ]
       );
 
+      return result.rows[0] ?? null;
+    },
+
+    async savePlayerLoadout(matchId, playerSlot, loadout) {
+      const id = assertPositiveInt(matchId, 'matchId');
+      if (playerSlot !== 1 && playerSlot !== 2) {
+        throw new Error('playerSlot invalide (attendu 1 ou 2).');
+      }
+      if (!Array.isArray(loadout)) {
+        throw new Error('loadout doit être un tableau de sorts.');
+      }
+      const column = playerSlot === 1 ? 'p1_loadout' : 'p2_loadout';
+      const result = await db.query(
+        `UPDATE match
+         SET ${column} = $2::jsonb
+         WHERE match_id = $1
+         RETURNING ${MATCH_COLUMNS}`,
+        [id, JSON.stringify(loadout)]
+      );
       return result.rows[0] ?? null;
     },
 

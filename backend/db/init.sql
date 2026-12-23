@@ -21,6 +21,10 @@ CREATE TABLE IF NOT EXISTS class (
     base_range INT NOT NULL,
     base_damage INT NOT NULL,
     base_action_points INT NOT NULL DEFAULT 3,
+    base_movement_points INT NOT NULL DEFAULT 3,
+    role VARCHAR(50) NOT NULL DEFAULT '',
+    icon VARCHAR(80) NOT NULL DEFAULT '',
+    spells JSONB NOT NULL DEFAULT '[]'::jsonb,
     available_functions JSONB NOT NULL DEFAULT '[]'::jsonb,
     required_mission_id INT,
     CONSTRAINT uq_class_name UNIQUE (name),
@@ -37,6 +41,10 @@ DO $$
 BEGIN
     ALTER TABLE class ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '';
     ALTER TABLE class ADD COLUMN IF NOT EXISTS base_action_points INT NOT NULL DEFAULT 3;
+    ALTER TABLE class ADD COLUMN IF NOT EXISTS base_movement_points INT NOT NULL DEFAULT 3;
+    ALTER TABLE class ADD COLUMN IF NOT EXISTS role VARCHAR(50) NOT NULL DEFAULT '';
+    ALTER TABLE class ADD COLUMN IF NOT EXISTS icon VARCHAR(80) NOT NULL DEFAULT '';
+    ALTER TABLE class ADD COLUMN IF NOT EXISTS spells JSONB NOT NULL DEFAULT '[]'::jsonb;
     ALTER TABLE class ADD COLUMN IF NOT EXISTS available_functions JSONB NOT NULL DEFAULT '[]'::jsonb;
 
     IF NOT EXISTS (
@@ -154,10 +162,12 @@ CREATE TABLE IF NOT EXISTS match (
     p2_elo_delta INT NOT NULL DEFAULT 0,
     map_config JSONB NOT NULL DEFAULT '{}'::jsonb,
     engine_version VARCHAR(20) NOT NULL DEFAULT '1.0.0',
+    p1_loadout JSONB NOT NULL DEFAULT '[]'::jsonb,
+    p2_loadout JSONB NOT NULL DEFAULT '[]'::jsonb,
     match_date TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     finished_at TIMESTAMP,
     CONSTRAINT chk_match_status CHECK (
-        status IN ('CODING', 'SIMULATING', 'INTERMISSION', 'FINISHED', 'CANCELLED')
+        status IN ('LOADOUT', 'CODING', 'SIMULATING', 'INTERMISSION', 'FINISHED', 'CANCELLED')
     ),
     CONSTRAINT chk_match_current_round CHECK (current_round BETWEEN 1 AND 3)
 );
@@ -176,6 +186,8 @@ BEGIN
     ALTER TABLE match ADD COLUMN IF NOT EXISTS p2_elo_delta INT NOT NULL DEFAULT 0;
     ALTER TABLE match ADD COLUMN IF NOT EXISTS map_config JSONB NOT NULL DEFAULT '{}'::jsonb;
     ALTER TABLE match ADD COLUMN IF NOT EXISTS engine_version VARCHAR(20) NOT NULL DEFAULT '1.0.0';
+    ALTER TABLE match ADD COLUMN IF NOT EXISTS p1_loadout JSONB NOT NULL DEFAULT '[]'::jsonb;
+    ALTER TABLE match ADD COLUMN IF NOT EXISTS p2_loadout JSONB NOT NULL DEFAULT '[]'::jsonb;
     ALTER TABLE match ADD COLUMN IF NOT EXISTS finished_at TIMESTAMP;
 
     IF NOT EXISTS (
@@ -183,7 +195,7 @@ BEGIN
     ) THEN
         ALTER TABLE match
         ADD CONSTRAINT chk_match_status
-        CHECK (status IN ('CODING', 'SIMULATING', 'INTERMISSION', 'FINISHED', 'CANCELLED'));
+        CHECK (status IN ('LOADOUT', 'CODING', 'SIMULATING', 'INTERMISSION', 'FINISHED', 'CANCELLED'));
     END IF;
 
     IF NOT EXISTS (

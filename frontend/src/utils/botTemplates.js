@@ -151,6 +151,24 @@ export const BOT_API_REFERENCE = [
         description:
           'Zone sûre {minX, maxX, minY, maxY} pendant la mort subite (None sinon) : hors de cette zone, le bot perd des PV à chaque round.',
       },
+      {
+        name: 'get_cooldowns',
+        signature: 'game.get_cooldowns()',
+        description:
+          'Dictionnaire des cooldowns restants de vos sorts v2 (en tours).',
+      },
+      {
+        name: 'get_statuses',
+        signature: 'game.get_statuses(cible=None)',
+        description:
+          'Liste des statuts actifs sur votre bot (ou sur la cible fournie).',
+      },
+      {
+        name: 'get_entities',
+        signature: 'game.get_entities()',
+        description:
+          'Liste des pièges (TRAP) et leurres (DECOY) présents sur la grille.',
+      },
     ],
   },
   {
@@ -205,6 +223,12 @@ export const BOT_API_REFERENCE = [
         signature: 'game.snipe(cible)',
         description:
           'Sniper uniquement. Tir à portée + 2 cases, en ligne de vue, infligeant 150 % des dégâts. Coût : 3 PA.',
+      },
+      {
+        name: 'cast',
+        signature: 'game.cast(spell_id, cible=None)',
+        description:
+          'Moteur v2 : lance un sort du loadout (direction, bot ou case {x, y}).',
       },
     ],
   },
