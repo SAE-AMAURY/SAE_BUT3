@@ -961,6 +961,55 @@
         }
       }
     },
+    "/api/tutorials": {
+      "get": {
+        "summary": "Lister les niveaux du Tutoriel v2 et la progression du joueur",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Liste des niveaux" } }
+      }
+    },
+    "/api/tutorials/{id}/validate": {
+      "post": {
+        "summary": "Valider un script joueur sur un scénario du Tutoriel v2",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Résultat de validation" } }
+      }
+    },
+    "/api/campaign/bosses": {
+      "get": {
+        "summary": "Lister les Boss IA de la campagne solo v2 et les badges obtenus",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Liste des boss et badges" } }
+      }
+    },
+    "/api/campaign/bosses/{id}/challenge": {
+      "post": {
+        "summary": "Défier un Boss IA (débloque la classe et un badge à la victoire)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Résultat du duel et récompense" } }
+      }
+    },
+    "/api/puzzles/daily": {
+      "get": {
+        "summary": "Récupérer le puzzle quotidien v2 et la série (streak) du joueur",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Puzzle du jour et streak" } }
+      }
+    },
+    "/api/puzzles/daily/submit": {
+      "post": {
+        "summary": "Soumettre une solution pour le Daily Coding Puzzle",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Résultat et streak mis à jour" } }
+      }
+    },
+    "/api/skill-tree": {
+      "get": {
+        "summary": "Récupérer l'arbre de notions informatiques (Skill Tree) du joueur",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Arbre de compétences et maîtrise" } }
+      }
+    },
     "/auth/refresh": {
       "post": {
         "summary": "Renouveler la session via rotation du refresh token",
