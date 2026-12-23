@@ -436,8 +436,7 @@ export class CombatLoop {
     const dropType = DROP_TYPES[typeIdx];
     let energyBonus = null;
     if (dropType === 'ENERGY_BOOST') {
-      energyBonus =
-        this._dropRng() < 0.5 ? { ap: 2, mp: 0 } : { ap: 0, mp: 1 };
+      energyBonus = this._dropRng() < 0.5 ? { ap: 2, mp: 0 } : { ap: 0, mp: 1 };
     }
 
     const activatesAtRound = this.roundNumber + DROP_TELEGRAPH_ROUNDS;
