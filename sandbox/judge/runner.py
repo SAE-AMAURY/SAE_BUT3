@@ -3,11 +3,14 @@
 import io
 import sys
 
+from .ast_validator import validate_bot_ast
 from .engine import (
     CombatLoop,
     DEFAULT_ENGINE_VERSION,
     Grid,
     MAX_ACTIONS_PER_TURN,
+    MAX_LOGS_PER_TURN,
+    MAX_LOG_MESSAGE_LENGTH,
     MatchLogger,
     is_v2_engine,
     normalize_sudden_death_config,
@@ -139,6 +142,19 @@ class GameContext:
             else None
         )
         self._queued_action = None
+        self._logs = []
+        self._log_truncated = False
+
+    def log(self, *args):
+        message = ' '.join(str(arg) for arg in args)
+        if len(message) > MAX_LOG_MESSAGE_LENGTH:
+            message = message[:MAX_LOG_MESSAGE_LENGTH]
+            self._log_truncated = True
+        if len(self._logs) >= MAX_LOGS_PER_TURN:
+            self._log_truncated = True
+            return None
+        self._logs.append(message)
+        return None
 
     def nearest_enemy(self):
         if not self._raw_opponent or not self._raw_opponent.get('isAlive', True):
@@ -289,10 +305,12 @@ class GameContext:
         }
 
 
-def compile_bot_script(code):
-    """Compile un script joueur et retourne (on_tick_fn, compile_error)."""
-    if not isinstance(code, str) or not code.strip():
-        return None, 'Script joueur vide'
+def validate_and_compile_bot_script(code, ast_constraints=None):
+    """Valide l'AST puis compile le script. Retourne (fn, error, violations)."""
+    ast_result = validate_bot_ast(code, ast_constraints)
+    if not ast_result['valid']:
+        first = ast_result['violations'][0]
+        return None, first['message'], ast_result['violations']
 
     namespace = {'__builtins__': SAFE_BUILTINS}
     captured_out = io.StringIO()
@@ -302,15 +320,21 @@ def compile_bot_script(code):
         compiled = compile(code, '<bot_script>', 'exec')
         exec(compiled, namespace, namespace)
     except Exception as exc:
-        return None, str(exc)
+        return None, str(exc), []
     finally:
         sys.stdout = old_stdout
 
     on_tick = namespace.get('on_tick')
     if not callable(on_tick):
-        return None, 'Fonction on_tick(game) introuvable'
+        return None, 'Fonction on_tick(game) introuvable', []
 
-    return on_tick, None
+    return on_tick, None, []
+
+
+def compile_bot_script(code, ast_constraints=None):
+    """Compile un script joueur et retourne (on_tick_fn, compile_error)."""
+    fn, err, _ = validate_and_compile_bot_script(code, ast_constraints)
+    return fn, err
 
 
 def _bot_states_snapshot(bot1, bot2, is_v2=False):
@@ -392,6 +416,7 @@ def run_match(payload):
     sudden_death_config = normalize_sudden_death_config(raw_sd)
 
     resolved_seed = grid_opts.get('mapSeed', map_seed)
+    modifiers = payload.get('modifiers') if isinstance(payload.get('modifiers'), dict) else None
     combat = CombatLoop(
         grid=grid,
         bot1=bot1,
@@ -400,6 +425,7 @@ def run_match(payload):
         engine_version=engine_version,
         sudden_death=sudden_death_config,
         map_seed=resolved_seed,
+        modifiers=modifiers,
     )
     combat.init_combat()
 
@@ -409,15 +435,17 @@ def run_match(payload):
         grid=grid,
         bots=[bot1, bot2],
         max_rounds=max_rounds,
-        sudden_death=sudden_death_config,
+        sudden_death=combat.sudden_death,
         engine_version=engine_version,
         map_seed=resolved_seed,
         template=grid_opts.get('template'),
         symmetry=grid_opts.get('symmetry'),
+        modifiers=modifiers,
     )
 
-    fn1, err1 = compile_bot_script(payload.get('code1', ''))
-    fn2, err2 = compile_bot_script(payload.get('code2', ''))
+    ast_constraints = modifiers.get('astConstraints') if modifiers else None
+    fn1, err1, viol1 = validate_and_compile_bot_script(payload.get('code1', ''), ast_constraints)
+    fn2, err2, viol2 = validate_and_compile_bot_script(payload.get('code2', ''), ast_constraints)
 
     last_logged_env_round = 0
     last_turn_key = ''
@@ -461,10 +489,13 @@ def run_match(payload):
         is_bot1 = active_bot['id'] == bot1['id']
         decision_fn = fn1 if is_bot1 else fn2
         compile_err = err1 if is_bot1 else err2
+        ast_violations = viol1 if is_bot1 else viol2
         opponent = combat.get_opponent(active_bot['id'])
 
         runtime_error = compile_err
         action = {'type': 'PASS'}
+        turn_logs = []
+        turn_log_truncated = False
 
         if callable(decision_fn):
             ctx = GameContext(
@@ -474,8 +505,8 @@ def run_match(payload):
                 round_number,
                 safe_zone=combat.safe_zone,
                 sudden_death_active=(
-                    sudden_death_config['enabled']
-                    and round_number >= sudden_death_config['startRound']
+                    combat.sudden_death['enabled']
+                    and round_number >= combat.sudden_death['startRound']
                 ),
                 active_drops=combat.active_drops,
                 upcoming_drops=combat.upcoming_drops,
@@ -491,11 +522,16 @@ def run_match(payload):
                 action = {'type': 'PASS'}
             finally:
                 sys.stdout = old_stdout
+                turn_logs = ctx._logs
+                turn_log_truncated = ctx._log_truncated
 
         previous_pos = dict(active_bot['position']) if active_bot.get('position') else None
         result = combat.execute_action(active_bot['id'], action)
         if runtime_error:
             result['botError'] = runtime_error
+            result['errorCode'] = 'AST_VIOLATION' if ast_violations else 'BOT_RUNTIME_ERROR'
+            if ast_violations:
+                result['astViolations'] = ast_violations
 
         events = []
         if result.get('success'):
@@ -623,6 +659,8 @@ def run_match(payload):
             result=result,
             events=events,
             bot_states=_bot_states_snapshot(bot1, bot2, is_v2=is_v2),
+            logs=turn_logs,
+            log_truncated=turn_log_truncated,
         )
 
     finish_reason = combat.finish_reason or (

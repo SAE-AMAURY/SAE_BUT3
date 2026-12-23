@@ -131,6 +131,7 @@ export class CombatLoop {
     engineVersion = DEFAULT_ENGINE_VERSION,
     suddenDeath = undefined,
     mapSeed = null,
+    modifiers = null,
   } = {}) {
     this.grid = grid;
     this.bot1 = bot1;
@@ -139,11 +140,19 @@ export class CombatLoop {
     this.engineVersion = engineVersion || DEFAULT_ENGINE_VERSION;
     this.isV2 = isV2Engine(this.engineVersion);
     this.mapSeed = mapSeed;
+    this.modifiers =
+      modifiers && typeof modifiers === 'object' ? { ...modifiers } : {};
     this.maxAp = this.isV2 && maxAp === 3 ? 6 : maxAp;
     this.maxMp = maxMp;
-    this.suddenDeath = normalizeSuddenDeathConfig(
+    const sdCfg = normalizeSuddenDeathConfig(
       suddenDeath === undefined && this.isV2 ? { startRound: 20 } : suddenDeath
     );
+    if (this.modifiers.fastSuddenDeath && sdCfg.enabled) {
+      sdCfg.startRound = Math.min(sdCfg.startRound, 10);
+      sdCfg.shrinkInterval = Math.min(sdCfg.shrinkInterval, 2);
+      sdCfg.damagePerRound += 5;
+    }
+    this.suddenDeath = sdCfg;
     this.roundNumber = 1;
     this.status = 'READY'; // 'READY' | 'IN_PROGRESS' | 'FINISHED'
     this.activeBot = null;
@@ -560,13 +569,24 @@ export class CombatLoop {
     };
 
     bot.maxHp = bot.maxHp ?? classData.baseHealth;
+    const hpMult = this.modifiers.hpMultiplier;
+    if (typeof hpMult === 'number' && Number.isFinite(hpMult) && hpMult !== 1) {
+      bot.maxHp = Math.max(1, Math.round(bot.maxHp * hpMult));
+      bot.hp = bot.maxHp;
+    }
     bot.hp = bot.hp ?? bot.maxHp;
     bot.range = bot.range ?? classData.baseRange;
     bot.damage = bot.damage ?? classData.baseDamage;
     bot.maxAp = bot.maxAp ?? (this.isV2 ? classData.baseAp : this.maxAp);
+    const turboAp = this.modifiers.turbo ? 2 : 0;
+    const bonusAp = Number(this.modifiers.apBonus || 0);
+    bot.maxAp += turboAp + bonusAp;
     bot.ap = bot.maxAp;
     if (this.isV2) {
       bot.maxMp = bot.maxMp ?? classData.baseMp ?? this.maxMp;
+      const turboMp = this.modifiers.turbo ? 1 : 0;
+      const bonusMp = Number(this.modifiers.mpBonus || 0);
+      bot.maxMp += turboMp + bonusMp;
       bot.mp = bot.maxMp;
       bot.statuses = [];
       bot.cooldowns = {};

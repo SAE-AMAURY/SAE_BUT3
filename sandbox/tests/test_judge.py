@@ -662,5 +662,120 @@ def on_tick(game):
         self.assertEqual(len(res['log']['metadata']['grid']['portals']), 2)
 
 
+class TestV2LogsAstAndModifiers(unittest.TestCase):
+    """Tests v2.0 (#158, #162, #163) : game.log(), AST et modificateurs."""
+
+    def test_game_log_is_bounded_and_sets_truncated_flag(self):
+        from judge import run_match
+
+        code_p1 = """
+def on_tick(game):
+    for i in range(7):
+        game.log('msg', i, 'x' * 200)
+    return game.wait()
+"""
+        res = run_match(
+            {
+                'engineVersion': '2.0.0',
+                'maxRounds': 1,
+                'gridOptions': {'width': 14, 'height': 10, 'obstacles': []},
+                'bot1': {'id': 'bot1', 'name': 'A', 'class': 'Guerrier'},
+                'bot2': {'id': 'bot2', 'name': 'B', 'class': 'Tank'},
+                'code1': code_p1,
+                'code2': 'def on_tick(game):\n    return game.wait()\n',
+                'suddenDeath': False,
+            }
+        )
+        turn = res['log']['rounds'][0]['turns'][0]
+        self.assertEqual(len(turn['logs']), 5)
+        self.assertEqual(len(turn['logs'][0]), 160)
+        self.assertTrue(turn.get('logTruncated'))
+
+    def test_ast_validator_blocks_dangerous_calls_and_constraints(self):
+        from judge import run_match, validate_bot_ast
+
+        self.assertFalse(validate_bot_ast("def on_tick(g):\n    eval('1+1')\n")['valid'])
+        self.assertFalse(validate_bot_ast("def on_tick(g):\n    exec('x=1')\n")['valid'])
+        self.assertFalse(validate_bot_ast("def on_tick(g):\n    __import__('os')\n")['valid'])
+        self.assertFalse(validate_bot_ast("def on_tick(g):\n    getattr(g, 'me')\n")['valid'])
+        self.assertFalse(validate_bot_ast("def on_tick(g):\n    return g.__class__\n")['valid'])
+
+        no_for = validate_bot_ast(
+            "def on_tick(g):\n    for i in range(2):\n        pass\n",
+            {'no_for': True},
+        )
+        self.assertFalse(no_for['valid'])
+        self.assertEqual(no_for['violations'][0]['code'], 'FORBIDDEN_FOR_LOOP')
+        self.assertEqual(no_for['violations'][0]['line'], 2)
+
+        self.assertFalse(
+            validate_bot_ast(
+                "def on_tick(g):\n    while False:\n        pass\n",
+                {'no_while': True},
+            )['valid']
+        )
+        self.assertFalse(
+            validate_bot_ast(
+                "def on_tick(g):\n    return [x for x in range(2)]\n",
+                {'no_comprehensions': True},
+            )['valid']
+        )
+        self.assertFalse(
+            validate_bot_ast(
+                "X = 1\ndef on_tick(g):\n    return g.wait()\n",
+                {'no_globals': True},
+            )['valid']
+        )
+        self.assertFalse(
+            validate_bot_ast(
+                "def on_tick(g):\n    a = 1\n    b = 2\n    return g.wait()\n",
+                {'max_statements': 2},
+            )['valid']
+        )
+
+        res = run_match(
+            {
+                'engineVersion': '2.0.0',
+                'maxRounds': 1,
+                'gridOptions': {'width': 14, 'height': 10, 'obstacles': []},
+                'bot1': {'id': 'bot1', 'name': 'A', 'class': 'Guerrier'},
+                'bot2': {'id': 'bot2', 'name': 'B', 'class': 'Tank'},
+                'code1': "def on_tick(game):\n    for i in range(2):\n        pass\n    return game.wait()\n",
+                'code2': 'def on_tick(game):\n    return game.wait()\n',
+                'modifiers': {'astConstraints': {'no_for': True}},
+                'suddenDeath': False,
+            }
+        )
+        turn = res['log']['rounds'][0]['turns'][0]
+        self.assertEqual(turn['result'].get('errorCode'), 'AST_VIOLATION')
+        self.assertTrue(len(turn['result'].get('astViolations', [])) >= 1)
+
+    def test_modifiers_hp_multiplier_turbo_and_fast_sudden_death(self):
+        from judge import run_match
+
+        res = run_match(
+            {
+                'engineVersion': '2.0.0',
+                'maxRounds': 2,
+                'gridOptions': {'width': 14, 'height': 10, 'obstacles': []},
+                'bot1': {'id': 'bot1', 'name': 'A', 'class': 'Guerrier'},
+                'bot2': {'id': 'bot2', 'name': 'B', 'class': 'Tank'},
+                'code1': 'def on_tick(game):\n    return game.wait()\n',
+                'code2': 'def on_tick(game):\n    return game.wait()\n',
+                'modifiers': {
+                    'hpMultiplier': 2,
+                    'turbo': True,
+                    'fastSuddenDeath': True,
+                },
+            }
+        )
+        meta = res['log']['metadata']
+        self.assertEqual(meta['bots'][0]['maxHp'], 260)
+        self.assertEqual(meta['bots'][0]['maxAp'], 8)
+        self.assertEqual(meta['bots'][0]['maxMp'], 5)
+        self.assertEqual(meta['suddenDeath']['startRound'], 10)
+        self.assertTrue(meta['modifiers']['turbo'])
+
+
 if __name__ == '__main__':
     unittest.main()

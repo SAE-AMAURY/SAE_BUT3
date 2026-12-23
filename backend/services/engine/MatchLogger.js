@@ -1,7 +1,29 @@
 /**
  * Générateur de logs JSON structurés de match CodeArena.
- * Issue #31 : Exporter le déroulé complet de la partie sous forme d'un objet JSON structuré.
+ * Issue #31 / #158 : Exporter le déroulé complet + logs debug bornés.
  */
+export const MAX_LOGS_PER_TURN = 5;
+export const MAX_LOG_MESSAGE_LENGTH = 160;
+
+export const ACTION_FAILURE_REASONS = Object.freeze([
+  'INSUFFICIENT_AP',
+  'INSUFFICIENT_MP',
+  'SPELL_ON_COOLDOWN',
+  'SPELL_NOT_IN_LOADOUT',
+  'SKILL_NOT_ALLOWED_FOR_CLASS',
+  'UNKNOWN_SPELL',
+  'BELOW_MIN_RANGE',
+  'OUT_OF_RANGE',
+  'NOT_IN_LINE',
+  'LINE_OF_SIGHT_BLOCKED',
+  'INVALID_DIRECTION',
+  'INVALID_TARGET',
+  'CELL_OCCUPIED',
+  'ILLEGAL_MOVE',
+  'MAX_ACTIONS_REACHED',
+  'BOT_RUNTIME_ERROR',
+]);
+
 export class MatchLogger {
   constructor({ matchId = null } = {}) {
     this.matchId = matchId || `match_${Date.now()}`;
@@ -20,6 +42,7 @@ export class MatchLogger {
     mapSeed = null,
     template = null,
     symmetry = null,
+    modifiers = null,
   }) {
     this.matchId = matchId || this.matchId;
     this.stepCounter = 0;
@@ -41,6 +64,9 @@ export class MatchLogger {
         date: new Date().toISOString(),
         maxRounds,
         ...(mapSeed !== null && mapSeed !== undefined ? { mapSeed } : {}),
+        ...(modifiers && Object.keys(modifiers).length > 0
+          ? { modifiers: { ...modifiers } }
+          : {}),
         suddenDeath: suddenDeathMeta,
         grid: {
           width: grid?.width ?? 10,
@@ -148,7 +174,15 @@ export class MatchLogger {
     return round;
   }
 
-  logTurn({ botId, action, result, events = [], botStates = [] }) {
+  logTurn({
+    botId,
+    action,
+    result,
+    events = [],
+    botStates = [],
+    logs = [],
+    logTruncated = false,
+  }) {
     if (!this.log) {
       throw new Error('Le match doit être démarré avant de consigner un tour');
     }
@@ -159,11 +193,30 @@ export class MatchLogger {
 
     this.stepCounter += 1;
 
+    const boundedLogs = [];
+    let truncated = Boolean(logTruncated);
+    if (Array.isArray(logs)) {
+      for (const raw of logs) {
+        let msg = String(raw);
+        if (msg.length > MAX_LOG_MESSAGE_LENGTH) {
+          msg = msg.slice(0, MAX_LOG_MESSAGE_LENGTH);
+          truncated = true;
+        }
+        if (boundedLogs.length >= MAX_LOGS_PER_TURN) {
+          truncated = true;
+          break;
+        }
+        boundedLogs.push(msg);
+      }
+    }
+
     const turnEntry = {
       step: this.stepCounter,
       botId,
       action: action ? { ...action } : {},
       result: result ? { ...result } : {},
+      ...(boundedLogs.length > 0 ? { logs: boundedLogs } : {}),
+      ...(truncated ? { logTruncated: true } : {}),
       events: events.map((e) => ({ ...e })),
       snapshot: botStates.map((b) => ({
         id: b.id,

@@ -283,6 +283,13 @@ export function normalizeSimulationPayload(rawBody) {
   const rawMapSeed = rawBody.mapSeed ?? opts.mapSeed ?? null;
   const mapSeed =
     rawMapSeed !== null && rawMapSeed !== undefined ? rawMapSeed : null;
+  const rawModifiers = rawBody.modifiers ?? opts.modifiers ?? null;
+  const modifiers =
+    rawModifiers &&
+    typeof rawModifiers === 'object' &&
+    !Array.isArray(rawModifiers)
+      ? rawModifiers
+      : null;
 
   return {
     bot1: extractBotConfig(bot1Input, 'bot1', 'Bot 1'),
@@ -292,6 +299,7 @@ export function normalizeSimulationPayload(rawBody) {
     matchId,
     ...(engineVersion ? { engineVersion } : {}),
     ...(mapSeed !== null ? { mapSeed } : {}),
+    ...(modifiers ? { modifiers } : {}),
   };
 }
 
@@ -699,6 +707,7 @@ export function createSimulationService({
         ...(normalized.mapSeed !== undefined
           ? { mapSeed: normalized.mapSeed }
           : {}),
+        ...(normalized.modifiers ? { modifiers: normalized.modifiers } : {}),
       };
 
       if (typeof sandboxRunner === 'function') {
