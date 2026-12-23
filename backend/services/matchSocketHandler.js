@@ -3,6 +3,10 @@ import {
   getMatchRoom,
   getPlayerRoom,
 } from './socketServer.js';
+import {
+  isPlainObject,
+  SOCKET_SECURITY_ERROR_CODES,
+} from '../middleware/socketSecurity.js';
 import { buildMatchFoundPayload } from './matchmakingService.js';
 
 export const DEFAULT_READY_TIMEOUT_MS = 10000;
@@ -209,12 +213,31 @@ export function createMatchSocketHandler({
     }
 
     socket.on('match:ready', (payload = {}) => {
+      if (payload !== undefined && !isPlainObject(payload)) {
+        socket.emit('socket:error', {
+          code: SOCKET_SECURITY_ERROR_CODES.INVALID_PAYLOAD,
+          message: 'Charge utile match:ready invalide.',
+        });
+        return;
+      }
+
       const session = resolveAndAuthorizeSession(
         socket,
         playerId,
         payload?.matchId
       );
       if (!session) {
+        return;
+      }
+
+      if (
+        payload?.roomId !== undefined &&
+        payload.roomId !== getMatchRoom(session.matchId)
+      ) {
+        socket.emit('socket:error', {
+          code: SOCKET_ERROR_CODES.NOT_IN_MATCH,
+          message: 'Vous ne participez pas à cette salle.',
+        });
         return;
       }
 
@@ -231,12 +254,31 @@ export function createMatchSocketHandler({
     });
 
     socket.on('match:reconnect', async (payload = {}) => {
+      if (payload !== undefined && !isPlainObject(payload)) {
+        socket.emit('socket:error', {
+          code: SOCKET_SECURITY_ERROR_CODES.INVALID_PAYLOAD,
+          message: 'Charge utile match:reconnect invalide.',
+        });
+        return;
+      }
+
       const session = resolveAndAuthorizeSession(
         socket,
         playerId,
         payload?.matchId
       );
       if (!session) {
+        return;
+      }
+
+      if (
+        payload?.roomId !== undefined &&
+        payload.roomId !== getMatchRoom(session.matchId)
+      ) {
+        socket.emit('socket:error', {
+          code: SOCKET_ERROR_CODES.NOT_IN_MATCH,
+          message: 'Vous ne participez pas à cette salle.',
+        });
         return;
       }
 

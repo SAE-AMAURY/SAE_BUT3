@@ -1,7 +1,13 @@
 import { Server } from 'socket.io';
 import jwt from 'jsonwebtoken';
-import { JWT_SECRET } from '../middleware/auth.js';
+import { resolveJwtSecret } from '../middleware/auth.js';
 import { createCorsOptions } from '../middleware/corsConfig.js';
+import {
+  SOCKET_SECURITY_ERROR_CODES,
+  MAX_SOCKET_TOKEN_LENGTH,
+  createSocketRateLimiter,
+  createSocketPacketGuard,
+} from '../middleware/socketSecurity.js';
 import { createSocketRegistry } from './socketRegistry.js';
 
 export const SOCKET_ERROR_CODES = Object.freeze({
@@ -15,6 +21,7 @@ export const SOCKET_ERROR_CODES = Object.freeze({
   NOT_IN_MATCH: 'NOT_IN_MATCH',
   ROUND_LOCKED: 'ROUND_LOCKED',
   INVALID_CODE: 'INVALID_CODE',
+  ...SOCKET_SECURITY_ERROR_CODES,
 });
 
 export function getPlayerRoom(playerId) {
@@ -53,27 +60,35 @@ export function extractSocketToken(socket) {
 }
 
 /**
- * Middleware Socket.io vérifiant le JWT au handshake (Issue #46).
+ * Middleware Socket.io vérifiant le JWT au handshake (Issue #46 / #165).
  */
-export function createSocketAuthMiddleware({ jwtSecret = JWT_SECRET } = {}) {
+export function createSocketAuthMiddleware({
+  jwtSecret = null,
+  env = process.env,
+} = {}) {
+  const secret = jwtSecret ?? resolveJwtSecret(env);
+
   return (socket, next) => {
     const token = extractSocketToken(socket);
     if (!token) {
       return next(createAuthError(SOCKET_ERROR_CODES.AUTH_MISSING));
     }
+    if (token.length > MAX_SOCKET_TOKEN_LENGTH) {
+      return next(createAuthError(SOCKET_ERROR_CODES.AUTH_INVALID));
+    }
 
     try {
-      const decoded = jwt.verify(token, jwtSecret);
+      const decoded = jwt.verify(token, secret);
       const playerId = Number(decoded?.player_id);
       if (!Number.isInteger(playerId) || playerId <= 0) {
         return next(createAuthError(SOCKET_ERROR_CODES.AUTH_INVALID));
       }
 
-      socket.data.user = {
+      socket.data.user = Object.freeze({
         player_id: playerId,
         username:
           typeof decoded.username === 'string' ? decoded.username : null,
-      };
+      });
       return next();
     } catch {
       return next(createAuthError(SOCKET_ERROR_CODES.AUTH_INVALID));
@@ -88,18 +103,30 @@ export function createSocketServer(
   httpServer,
   {
     corsOrigin = process.env.CORS_ORIGIN,
-    jwtSecret = JWT_SECRET,
+    jwtSecret = null,
+    env = process.env,
     registry = createSocketRegistry(),
+    rateLimiter = null,
+    rateLimitOptions = {},
+    payloadLimits = undefined,
     onConnection = null,
     onDisconnect = null,
   } = {}
 ) {
+  const resolvedJwtSecret = jwtSecret ?? resolveJwtSecret(env);
+  const socketRateLimiter =
+    rateLimiter ?? createSocketRateLimiter({ env, ...rateLimitOptions });
+  const packetGuard = createSocketPacketGuard({
+    rateLimiter: socketRateLimiter,
+    ...(payloadLimits ? { payloadLimits } : {}),
+  });
+
   const io = new Server(httpServer, {
     cors: createCorsOptions(corsOrigin),
     maxHttpBufferSize: 128 * 1024,
   });
 
-  io.use(createSocketAuthMiddleware({ jwtSecret }));
+  io.use(createSocketAuthMiddleware({ jwtSecret: resolvedJwtSecret, env }));
 
   io.on('connection', (socket) => {
     const user = socket.data.user;
@@ -112,6 +139,7 @@ export function createSocketServer(
       }
     }
 
+    socket.use((packet, next) => packetGuard(socket, packet, next));
     socket.join(getPlayerRoom(user.player_id));
 
     if (typeof onConnection === 'function') {
@@ -119,6 +147,7 @@ export function createSocketServer(
     }
 
     socket.on('disconnect', (reason) => {
+      socketRateLimiter.clearSocket(socket.id);
       const removed = registry.unregisterBySocketId(socket.id);
       if (typeof onDisconnect === 'function') {
         onDisconnect(socket, removed ?? user, reason);
@@ -126,5 +155,5 @@ export function createSocketServer(
     });
   });
 
-  return { io, registry };
+  return { io, registry, rateLimiter: socketRateLimiter };
 }

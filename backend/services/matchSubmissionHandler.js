@@ -1,5 +1,9 @@
 import { pool } from '../db/pool.js';
 import { SOCKET_ERROR_CODES } from './socketServer.js';
+import {
+  isPlainObject,
+  SOCKET_SECURITY_ERROR_CODES,
+} from '../middleware/socketSecurity.js';
 import { resolveMatchTimerConfig } from './matchTimer.js';
 
 export const MAX_CODE_LENGTH = 50000;
@@ -213,6 +217,14 @@ export function createMatchSubmissionHandler({
     }
 
     socket.on('round:submit_code', (payload = {}) => {
+      if (!isPlainObject(payload)) {
+        socket.emit('socket:error', {
+          code: SOCKET_SECURITY_ERROR_CODES.INVALID_PAYLOAD,
+          message: 'Charge utile round:submit_code invalide.',
+        });
+        return;
+      }
+
       const matchId = parsePositiveInt(payload?.matchId);
       const session =
         matchId !== null ? matchSocketHandler.getSession(matchId) : null;
