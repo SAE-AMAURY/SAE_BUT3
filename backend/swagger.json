@@ -738,6 +738,41 @@
         }
       }
     },
+    "/api/scripts/inventory": {
+      "get": {
+        "summary": "Lister l'inventaire des scripts nommés du joueur et les presets système (bloqué en RANKED)",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "class_id", "in": "query", "required": false, "schema": { "type": "integer" } },
+          { "name": "class_name", "in": "query", "required": false, "schema": { "type": "string" } },
+          { "name": "language", "in": "query", "required": false, "schema": { "type": "string", "enum": ["python", "javascript"] } },
+          { "name": "mode", "in": "query", "required": false, "schema": { "type": "string", "enum": ["OFFLINE", "CASUAL", "RANKED"] } }
+        ],
+        "responses": {
+          "200": { "description": "Inventaire et presets système" },
+          "400": { "description": "Paramètres invalides" },
+          "403": { "description": "Interdit en mode RANKED" }
+        }
+      },
+      "post": {
+        "summary": "Créer un script nommé dans l'inventaire du joueur",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "201": { "description": "Script créé" },
+          "400": { "description": "Données invalides" }
+        }
+      }
+    },
+    "/api/scripts/presets": {
+      "get": {
+        "summary": "Lister les presets système et personnels (bloqué en RANKED)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Presets système et joueur" },
+          "403": { "description": "Interdit en mode RANKED" }
+        }
+      }
+    },
     "/api/scripts/{id}": {
       "get": {
         "summary": "Récupérer un script par identifiant ou alias latest/me (alias /scripts/{id})",
@@ -757,6 +792,29 @@
           "403": { "description": "Token invalide ou expiré" },
           "404": { "description": "Script introuvable" },
           "500": { "description": "Erreur interne" }
+        }
+      },
+      "put": {
+        "summary": "Mettre à jour un script de l'inventaire",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": { "description": "Script mis à jour" },
+          "400": { "description": "Données invalides" },
+          "404": { "description": "Script introuvable" }
+        }
+      },
+      "delete": {
+        "summary": "Supprimer un script de l'inventaire",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": { "description": "Script supprimé" },
+          "404": { "description": "Script introuvable" }
         }
       }
     },
@@ -882,6 +940,15 @@
               "minimum": 1,
               "maximum": 50,
               "default": 20
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["OFFLINE", "CASUAL", "RANKED"]
             }
           }
         ],

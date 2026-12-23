@@ -3,6 +3,11 @@ import { pool } from '../db/pool.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { createMatchRepository } from '../services/matchRepository.js';
 import { createMissionRepository } from '../services/missionRepository.js';
+import {
+  canViewOpponentCode,
+  filterRoundForViewer,
+  normalizeMatchMode,
+} from '../services/matchModes.js';
 
 const DEFAULT_HISTORY_PAGE = 1;
 const DEFAULT_HISTORY_LIMIT = 20;
@@ -54,6 +59,7 @@ function formatHistoryRow(row, playerId) {
   return {
     match_id: Number(row.match_id),
     engine_version: row.engine_version ?? '1.0.0',
+    mode: row.mode ?? 'RANKED',
     result,
     status: row.status,
     scores: {
@@ -188,7 +194,28 @@ export function createGetMatchHistoryHandler(db = pool) {
       });
     }
 
+    let modeFilter = null;
+    if (req.query?.mode !== undefined && req.query.mode !== '') {
+      try {
+        modeFilter = normalizeMatchMode(req.query.mode, null);
+      } catch {
+        return res.status(400).json({
+          error: 'Paramètre mode invalide (OFFLINE, CASUAL ou RANKED).',
+        });
+      }
+    }
+
     const offset = (page - 1) * limit;
+    const whereClause = modeFilter
+      ? "WHERE m.status = 'FINISHED' AND (m.player_1_id = $1 OR m.player_2_id = $1) AND m.mode = $2"
+      : "WHERE m.status = 'FINISHED' AND (m.player_1_id = $1 OR m.player_2_id = $1)";
+    const listParams = modeFilter
+      ? [playerId, modeFilter, limit, offset]
+      : [playerId, limit, offset];
+    const limitOffsetSql = modeFilter
+      ? 'LIMIT $3 OFFSET $4'
+      : 'LIMIT $2 OFFSET $3';
+    const countParams = modeFilter ? [playerId, modeFilter] : [playerId];
 
     try {
       const [rowsRes, countRes] = await Promise.all([
@@ -208,6 +235,7 @@ export function createGetMatchHistoryHandler(db = pool) {
              m.p1_class_id,
              m.p2_class_id,
              m.engine_version,
+             m.mode,
              m.match_date,
              m.finished_at,
              u1.username AS p1_username,
@@ -219,18 +247,16 @@ export function createGetMatchHistoryHandler(db = pool) {
            JOIN "user" u2 ON u2.player_id = m.player_2_id
            LEFT JOIN class c1 ON c1.class_id = m.p1_class_id
            LEFT JOIN class c2 ON c2.class_id = m.p2_class_id
-           WHERE m.status = 'FINISHED'
-             AND (m.player_1_id = $1 OR m.player_2_id = $1)
+           ${whereClause}
            ORDER BY COALESCE(m.finished_at, m.match_date) DESC, m.match_id DESC
-           LIMIT $2 OFFSET $3`,
-          [playerId, limit, offset]
+           ${limitOffsetSql}`,
+          listParams
         ),
         db.query(
           `SELECT COUNT(*)::int AS total
-           FROM match
-           WHERE status = 'FINISHED'
-             AND (player_1_id = $1 OR player_2_id = $1)`,
-          [playerId]
+           FROM match m
+           ${whereClause}`,
+          countParams
         ),
       ]);
 
@@ -287,12 +313,34 @@ export function createGetMatchRoundsHandler(
           .json({ error: 'Accès interdit aux replays de ce match.' });
       }
 
-      const rounds = await matchRepository.getMatchRounds(matchId);
+      const mode = normalizeMatchMode(match.mode, 'RANKED');
+      const opponentCodeVisible = canViewOpponentCode(mode);
+      const rawRounds = await matchRepository.getMatchRounds(matchId);
+      const rounds = rawRounds.map((round) =>
+        filterRoundForViewer(round, {
+          mode,
+          viewerPlayerId: playerId,
+          player1Id: match.player_1_id,
+          player2Id: match.player_2_id,
+        })
+      );
+
+      const safeMatch = {
+        ...match,
+        engine_version: match.engine_version ?? '1.0.0',
+        mode,
+        opponent_code_visible: opponentCodeVisible,
+      };
+      if (!opponentCodeVisible && match.status !== 'FINISHED') {
+        if (Number(match.player_1_id) === playerId) {
+          safeMatch.p2_loadout = [];
+        } else {
+          safeMatch.p1_loadout = [];
+        }
+      }
+
       return res.status(200).json({
-        match: {
-          ...match,
-          engine_version: match.engine_version ?? '1.0.0',
-        },
+        match: safeMatch,
         rounds,
       });
     } catch (error) {

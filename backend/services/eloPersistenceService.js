@@ -6,12 +6,13 @@ import {
   calculateMatchElo,
   formatMatchEloForEvent,
 } from './eloService.js';
+import { isRankedMode, normalizeMatchMode } from './matchModes.js';
 
 const MATCH_COLUMNS = `
   match_id, player_1_id, player_2_id, score_p1, score_p2,
   status, current_round, winner_id, p1_class_id, p2_class_id,
   p1_elo_before, p2_elo_before, p1_elo_delta, p2_elo_delta,
-  map_config, match_date, finished_at
+  map_config, mode, match_date, finished_at
 `.trim();
 
 function assertPositiveInt(value, label) {
@@ -108,6 +109,8 @@ export function createEloPersistenceService({
 
         const p1Id = assertPositiveInt(matchRow.player_1_id, 'player_1_id');
         const p2Id = assertPositiveInt(matchRow.player_2_id, 'player_2_id');
+        const matchMode = normalizeMatchMode(matchRow.mode, 'RANKED');
+        const ranked = isRankedMode(matchMode);
 
         const usersRes = await client.query(
           `SELECT player_id, elo_rank
@@ -129,32 +132,43 @@ export function createEloPersistenceService({
           );
         }
 
-        const eloResult = calculateMatchElo({
-          player1Id: p1Id,
-          player2Id: p2Id,
-          p1Rating: p1User.elo_rank ?? DEFAULT_INITIAL_ELO,
-          p2Rating: p2User.elo_rank ?? DEFAULT_INITIAL_ELO,
-          winnerId: safeWinnerId,
-          kFactor,
-          minElo,
-        });
-        const elo = formatMatchEloForEvent(eloResult);
+        const p1Rating = p1User.elo_rank ?? DEFAULT_INITIAL_ELO;
+        const p2Rating = p2User.elo_rank ?? DEFAULT_INITIAL_ELO;
+        let elo;
 
-        await client.query(
-          `UPDATE "user"
-           SET elo_rank = $2
-           WHERE player_id = $1
-           RETURNING player_id, elo_rank`,
-          [p1Id, elo.p1.after]
-        );
+        if (ranked) {
+          const eloResult = calculateMatchElo({
+            player1Id: p1Id,
+            player2Id: p2Id,
+            p1Rating,
+            p2Rating,
+            winnerId: safeWinnerId,
+            kFactor,
+            minElo,
+          });
+          elo = formatMatchEloForEvent(eloResult);
 
-        await client.query(
-          `UPDATE "user"
-           SET elo_rank = $2
-           WHERE player_id = $1
-           RETURNING player_id, elo_rank`,
-          [p2Id, elo.p2.after]
-        );
+          await client.query(
+            `UPDATE "user"
+             SET elo_rank = $2
+             WHERE player_id = $1
+             RETURNING player_id, elo_rank`,
+            [p1Id, elo.p1.after]
+          );
+
+          await client.query(
+            `UPDATE "user"
+             SET elo_rank = $2
+             WHERE player_id = $1
+             RETURNING player_id, elo_rank`,
+            [p2Id, elo.p2.after]
+          );
+        } else {
+          elo = {
+            p1: { before: Number(p1Rating), after: Number(p1Rating), delta: 0 },
+            p2: { before: Number(p2Rating), after: Number(p2Rating), delta: 0 },
+          };
+        }
 
         const updatedMatchRes = await client.query(
           `UPDATE match
@@ -185,6 +199,8 @@ export function createEloPersistenceService({
         return {
           match: updatedMatchRes.rows[0] ?? null,
           elo,
+          mode: matchMode,
+          eloUpdated: ranked,
           alreadyFinalized: false,
           persisted: true,
         };
