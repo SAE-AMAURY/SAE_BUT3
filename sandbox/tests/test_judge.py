@@ -443,6 +443,8 @@ class TestV2EnginePaPmAndGrids(unittest.TestCase):
         self.assertEqual(combat.round_number, 2)
         self.assertEqual(bot1['ap'], 6)
         self.assertEqual(bot1['mp'], 4)
+        self.assertEqual(bot2['ap'], 6)
+        self.assertEqual(bot2['mp'], 3)
 
     def test_run_match_v2_exposes_mp_and_engine_version(self):
         from judge import run_match
@@ -475,6 +477,95 @@ def on_tick(game):
         self.assertEqual(result['log']['metadata']['grid']['width'], 14)
         self.assertEqual(result['log']['metadata']['grid']['height'], 10)
         self.assertEqual(result['log']['rounds'][0]['turns'][0]['snapshot'][0]['maxMp'], 4)
+
+
+class TestV2SpellsStatusesAndClasses(unittest.TestCase):
+    """Tests v2.0 (Issues #147/#148) : 20 sorts, statuts, collisions et entités."""
+
+    def test_twenty_spells_and_loadout_validation(self):
+        from judge import ARCHETYPES_V2, SPELLS_BY_ID, validate_loadout
+
+        self.assertEqual(len(ARCHETYPES_V2), 4)
+        self.assertEqual(len(SPELLS_BY_ID), 20)
+        self.assertTrue(validate_loadout('Guerrier', ['brutal_strike', 'rage'])['valid'])
+        self.assertFalse(validate_loadout('Tank', ['shield'])['valid'])
+        self.assertFalse(validate_loadout('Tank', ['shield', 'lob_shot'])['valid'])
+
+    def test_lob_shot_push_collision_thorns_and_piercing_snipe(self):
+        from judge.engine import CombatLoop, Grid
+
+        grid = Grid(
+            width=14,
+            height=10,
+            obstacles=[{'x': 1, 'y': 2}],
+            tactical_tiles=[{'x': 3, 'y': 2, 'type': 'HIGH_GROUND'}],
+        )
+        tank = {'id': 't1', 'name': 'T', 'class': 'Tank'}
+        war = {'id': 'w1', 'name': 'W', 'class': 'Guerrier'}
+        combat = CombatLoop(
+            grid=grid, bot1=tank, bot2=war, engine_version='2.0.0', sudden_death=False
+        )
+        combat.init_combat()
+        grid.place_bot(tank, {'x': 3, 'y': 2})
+        grid.place_bot(war, {'x': 2, 'y': 2})
+
+        bash = combat.execute_action(
+            't1', {'type': 'CAST', 'spellId': 'shield_bash', 'targetId': 'w1'}
+        )
+        self.assertTrue(bash['success'])
+        self.assertEqual(war['hp'], 100)
+        self.assertTrue(any(e['type'] == 'COLLISION_DAMAGED' for e in bash['events']))
+
+        combat.execute_action('t1', {'type': 'CAST', 'spellId': 'reactive_armor'})
+        combat.execute_action('t1', {'type': 'PASS'})
+
+        strike = combat.execute_action(
+            'w1', {'type': 'CAST', 'spellId': 'brutal_strike', 'targetId': 't1'}
+        )
+        self.assertTrue(strike['success'])
+        self.assertEqual(war['hp'], 88)
+
+    def test_run_match_v2_cast_decoy_and_poison(self):
+        from judge import run_match
+
+        code_p1 = """
+def on_tick(game):
+    if game.round_number == 1 and 'overload' not in game.get_cooldowns():
+        return game.cast('overload', game.enemy)
+    if 'holo_decoy' not in game.get_cooldowns() and game.me.ap >= 3:
+        return game.cast('holo_decoy', {'x': game.me.x + 1, 'y': game.me.y})
+    return game.wait()
+"""
+        code_p2 = """
+def on_tick(game):
+    return game.wait()
+"""
+        result = run_match(
+            {
+                'engineVersion': '2.0.0',
+                'matchId': 'v2-spells-py',
+                'maxRounds': 3,
+                'gridOptions': {'width': 14, 'height': 10, 'obstacles': []},
+                'bot1': {
+                    'id': 'bot1',
+                    'name': 'Tech',
+                    'class': 'Technomancien',
+                    'loadout': ['overload', 'holo_decoy'],
+                },
+                'bot2': {
+                    'id': 'bot2',
+                    'name': 'War',
+                    'class': 'Guerrier',
+                    'hp': 18,
+                    'maxHp': 130,
+                },
+                'code1': code_p1,
+                'code2': code_p2,
+                'suddenDeath': False,
+            }
+        )
+        self.assertIn('loadout', result['log']['metadata']['bots'][0])
+        self.assertTrue(len(result['log']['rounds']) >= 1)
 
 
 if __name__ == '__main__':

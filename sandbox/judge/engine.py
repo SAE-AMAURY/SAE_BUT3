@@ -3,6 +3,15 @@
 from datetime import datetime, timezone
 import time
 
+from .spells import (
+    ARCHETYPES_V2,
+    COLLISION_DAMAGE_PER_CELL,
+    HAZARD_END_OF_TURN_DAMAGE,
+    MAX_POISON_STACKS,
+    get_class_spells,
+    get_spell_by_id,
+)
+
 DEFAULT_ENGINE_VERSION = '1.0.0'
 ENGINE_VERSION_V2 = '2.0.0'
 MAX_ACTIONS_PER_TURN = 12
@@ -60,6 +69,7 @@ ACTION_COSTS = {
     'CHARGE': 3,
     'SHIELD': 2,
     'SNIPE': 3,
+    'CAST': 0,
 }
 
 CLASS_SKILLS = {
@@ -269,7 +279,7 @@ def has_line_of_sight(pos_a, pos_b, width=None, height=None, is_obstacle=None):
 class Grid:
     """Grille tactique 2D."""
 
-    def __init__(self, width=10, height=10, obstacles=None, spawns=None):
+    def __init__(self, width=10, height=10, obstacles=None, spawns=None, tactical_tiles=None):
         if (
             not isinstance(width, int)
             or isinstance(width, bool)
@@ -286,6 +296,18 @@ class Grid:
             {'x': int(obs['x']), 'y': int(obs['y'])} for obs in (obstacles or [])
         ]
         self.obstacle_keys = {(o['x'], o['y']) for o in self.obstacles}
+        self.tactical_tiles = [
+            {'x': int(t['x']), 'y': int(t['y']), 'type': str(t['type']).upper()}
+            for t in (tactical_tiles or [])
+            if isinstance(t, dict)
+            and isinstance(t.get('x'), int)
+            and isinstance(t.get('y'), int)
+            and isinstance(t.get('type'), str)
+        ]
+        self.tactical_tile_map = {
+            (t['x'], t['y']): t for t in self.tactical_tiles
+        }
+        self.board_entities = []
         if (
             isinstance(spawns, dict)
             and isinstance(spawns.get('p1'), dict)
@@ -319,11 +341,52 @@ class Grid:
         self.obstacle_keys.clear()
         return removed_count
 
+    def get_tactical_tile_at(self, x, y):
+        return self.tactical_tile_map.get((x, y))
+
+    def is_high_ground(self, pos):
+        if not isinstance(pos, dict):
+            return False
+        tile = self.get_tactical_tile_at(pos.get('x'), pos.get('y'))
+        return bool(tile and tile.get('type') == 'HIGH_GROUND')
+
+    def is_hazard(self, pos):
+        if not isinstance(pos, dict):
+            return False
+        tile = self.get_tactical_tile_at(pos.get('x'), pos.get('y'))
+        return bool(tile and tile.get('type') == 'HAZARD')
+
+    def get_decoy_at(self, x, y):
+        for entity in self.board_entities:
+            if (
+                entity.get('type') == 'DECOY'
+                and entity.get('x') == x
+                and entity.get('y') == y
+                and entity.get('hp', 1) > 0
+            ):
+                return entity
+        return None
+
+    def get_trap_at(self, x, y, owner_id_to_ignore=None):
+        for entity in self.board_entities:
+            if (
+                entity.get('type') == 'TRAP'
+                and entity.get('x') == x
+                and entity.get('y') == y
+                and (owner_id_to_ignore is None or entity.get('ownerId') != owner_id_to_ignore)
+            ):
+                return entity
+        return None
+
+    def has_blocking_decoy_at(self, x, y):
+        return self.get_decoy_at(x, y) is not None
+
     def is_cell_free(self, x, y):
         return (
             self.is_within_bounds(x, y)
             and not self.is_obstacle(x, y)
             and (x, y) not in self.occupied_cells
+            and not self.has_blocking_decoy_at(x, y)
         )
 
     def get_distance(self, pos_a, pos_b):
@@ -335,7 +398,7 @@ class Grid:
             pos_b,
             width=self.width,
             height=self.height,
-            is_obstacle=self.is_obstacle,
+            is_obstacle=lambda x, y: self.is_obstacle(x, y) or self.has_blocking_decoy_at(x, y),
         )
 
     def place_bot(self, bot, position):
@@ -351,6 +414,12 @@ class Grid:
         self.bots[bot['id']] = bot
         self.occupied_cells[(position['x'], position['y'])] = bot['id']
         return True
+
+    def get_bot_at(self, x, y):
+        bot_id = self.occupied_cells.get((x, y))
+        if bot_id is None:
+            return None
+        return self.bots.get(bot_id)
 
     def move_bot(self, bot_id, target_pos):
         bot = self.bots.get(bot_id)
@@ -371,6 +440,23 @@ class Grid:
         self.occupied_cells[(tx, ty)] = bot['id']
         return True
 
+    def teleport_bot(self, bot_id, target_pos):
+        bot = self.bots.get(bot_id)
+        if not bot or not bot.get('position') or not isinstance(target_pos, dict):
+            return False
+        tx = target_pos.get('x')
+        ty = target_pos.get('y')
+        if not self.is_cell_free(tx, ty):
+            return False
+        old_pos = bot['position']
+        self.occupied_cells.pop((old_pos['x'], old_pos['y']), None)
+        bot['position'] = {'x': tx, 'y': ty}
+        self.occupied_cells[(tx, ty)] = bot['id']
+        return True
+
+    def force_move_bot(self, bot_id, target_pos):
+        return self.teleport_bot(bot_id, target_pos)
+
     def set_initial_positions(self, bot1, bot2, spawns=None):
         resolved = spawns if spawns is not None else self.spawns
         mid_y = self.height // 2
@@ -390,7 +476,7 @@ class Grid:
         self.place_bot(bot2, pos2)
 
     def get_snapshot(self):
-        return {
+        snap = {
             'width': self.width,
             'height': self.height,
             'obstacles': [dict(o) for o in self.obstacles],
@@ -405,6 +491,11 @@ class Grid:
                 for b in self.bots.values()
             ],
         }
+        if self.tactical_tiles:
+            snap['tacticalTiles'] = [dict(t) for t in self.tactical_tiles]
+        if self.board_entities:
+            snap['boardEntities'] = [dict(e) for e in self.board_entities]
+        return snap
 
 
 class CombatLoop:
@@ -446,6 +537,9 @@ class CombatLoop:
             'maxY': max(0, grid.height - 1),
         }
         self._last_environment_round = 0
+        self._entity_seq = 0
+        self.pending_transition_events = []
+        self.pending_environment_events = []
 
     def init_combat(self):
         self._setup_bot_stats(self.bot1)
@@ -458,6 +552,7 @@ class CombatLoop:
             if (self.is_v2 and not self.grid.spawns)
             else None
         )
+        self.grid.board_entities = []
         self.grid.set_initial_positions(self.bot1, self.bot2, spawns)
         self.round_number = 1
         self.status = 'IN_PROGRESS'
@@ -472,6 +567,19 @@ class CombatLoop:
             'maxY': max(0, self.grid.height - 1),
         }
         self._last_environment_round = 0
+        self._entity_seq = 0
+        self.pending_transition_events = []
+        self.pending_environment_events = []
+
+    def consume_transition_events(self):
+        out = self.pending_transition_events
+        self.pending_transition_events = []
+        return out
+
+    def consume_environment_events(self):
+        out = self.pending_environment_events
+        self.pending_environment_events = []
+        return out
 
     def apply_round_environment(self):
         if (
@@ -490,6 +598,7 @@ class CombatLoop:
             }
 
         self._last_environment_round = self.round_number
+        events = self.consume_environment_events()
 
         if (
             not self.sudden_death['enabled']
@@ -500,10 +609,9 @@ class CombatLoop:
                 'suddenDeathActive': False,
                 'obstaclesActive': self.obstacles_active,
                 'safeZone': dict(self.safe_zone),
-                'events': [],
+                'events': events,
             }
 
-        events = []
         if self.round_number == self.sudden_death['startRound']:
             events.append(
                 {'type': 'SUDDEN_DEATH_ACTIVATED', 'round': self.round_number}
@@ -589,8 +697,126 @@ class CombatLoop:
             if bot.get('maxMp') is None:
                 bot['maxMp'] = cls_data.get('baseMp', self.max_mp)
             bot['mp'] = bot['maxMp']
+            bot['statuses'] = []
+            bot['cooldowns'] = {}
+            bot['apBonusNextTurn'] = 0
+            bot['mpBonusNextTurn'] = 0
+            if isinstance(bot.get('loadout'), list):
+                bot['loadout'] = [str(s).strip().lower() for s in bot['loadout']]
+            else:
+                bot['loadout'] = [s['id'] for s in get_class_spells(cls_name)]
         bot['isAlive'] = bot['hp'] > 0
         bot['shieldActive'] = False
+
+    def get_status(self, bot, status_type):
+        for st in bot.get('statuses') or []:
+            if st.get('type') == status_type:
+                return st
+        return None
+
+    def has_status(self, bot, status_type):
+        return self.get_status(bot, status_type) is not None
+
+    def _sync_shield_flag(self, bot):
+        if self.is_v2:
+            bot['shieldActive'] = self.has_status(bot, 'SHIELD')
+
+    def _remove_status(self, target, status_type):
+        target['statuses'] = [
+            s for s in (target.get('statuses') or []) if s.get('type') != status_type
+        ]
+        if status_type == 'SHIELD':
+            target['shieldActive'] = False
+
+    def apply_status(self, target, spec, events=None):
+        statuses = target.setdefault('statuses', [])
+        st_type = spec['type']
+        existing = self.get_status(target, st_type)
+        applied = None
+
+        if st_type == 'POISON':
+            if existing:
+                existing['stacks'] = min(MAX_POISON_STACKS, existing.get('stacks', 1) + 1)
+                existing['amount'] = spec['amount']
+                existing['remainingTurns'] = max(
+                    existing['remainingTurns'], spec['remainingTurns']
+                )
+                applied = existing
+            else:
+                applied = {
+                    'type': 'POISON',
+                    'amount': spec['amount'],
+                    'stacks': 1,
+                    'remainingTurns': spec['remainingTurns'],
+                }
+                statuses.append(applied)
+        elif st_type == 'MP_DEBUFF':
+            if existing:
+                existing['amount'] = max(existing['amount'], spec['amount'])
+                existing['remainingTurns'] = max(
+                    existing['remainingTurns'], spec['remainingTurns']
+                )
+                applied = existing
+            else:
+                applied = dict(spec)
+                statuses.append(applied)
+        elif st_type == 'SHIELD':
+            nxt = {
+                'type': 'SHIELD',
+                'ratio': spec.get('ratio', 0.5),
+                'remainingTurns': spec.get('remainingTurns', 1),
+            }
+            if existing:
+                if (
+                    nxt['remainingTurns'] >= existing['remainingTurns']
+                    or nxt['ratio'] >= existing['ratio']
+                ):
+                    existing.update(nxt)
+                applied = existing
+            else:
+                statuses.append(nxt)
+                applied = nxt
+            target['shieldActive'] = True
+        elif st_type == 'DAMAGE_BOOST':
+            nxt = {
+                'type': 'DAMAGE_BOOST',
+                'ratio': spec.get('ratio', 0.25),
+                'remainingTurns': spec.get('remainingTurns', 99),
+            }
+            if existing:
+                if nxt['ratio'] > existing['ratio']:
+                    existing.update(nxt)
+                applied = existing
+            else:
+                statuses.append(nxt)
+                applied = nxt
+        else:
+            if existing:
+                existing.update(spec)
+                applied = existing
+            else:
+                applied = dict(spec)
+                statuses.append(applied)
+
+        if events is not None:
+            events.append(
+                {
+                    'type': 'STATUS_APPLIED',
+                    'targetId': target['id'],
+                    'status': dict(applied),
+                }
+            )
+        return applied
+
+    def _effective_range(self, bot, base_max_range, targeting='enemy'):
+        if (
+            self.is_v2
+            and targeting != 'self'
+            and base_max_range > 1
+            and self.grid.is_high_ground(bot.get('position'))
+        ):
+            return base_max_range + 1
+        return base_max_range
 
     def _apply_damage(self, target, raw_damage):
         shield_absorbed = 0
@@ -599,10 +825,350 @@ class CombatLoop:
             damage = raw_damage // 2
             shield_absorbed = raw_damage - damage
             target['shieldActive'] = False
+            if self.is_v2:
+                self._remove_status(target, 'SHIELD')
         target['hp'] = max(0, target['hp'] - damage)
         if target['hp'] == 0:
             target['isAlive'] = False
         return damage, shield_absorbed
+
+    def _apply_direct_damage(
+        self, attacker, target, base_damage, shield_penetration=0.0, events=None, consume_boost=True
+    ):
+        if not self.is_v2:
+            return self._apply_damage(target, base_damage)
+
+        dmg = float(base_damage)
+        if attacker:
+            rage = self.get_status(attacker, 'RAGE')
+            if rage:
+                dmg *= 1.0 + rage.get('damageBonus', 0.25)
+            boost = self.get_status(attacker, 'DAMAGE_BOOST')
+            if boost:
+                dmg *= 1.0 + boost.get('ratio', 0.25)
+                if consume_boost:
+                    self._remove_status(attacker, 'DAMAGE_BOOST')
+        dmg_int = int(dmg + 0.5)
+
+        if (
+            attacker
+            and attacker.get('isAlive')
+            and target.get('position')
+            and attacker.get('position')
+            and self.grid.get_distance(attacker['position'], target['position']) <= 1
+        ):
+            thorns = self.get_status(target, 'THORNS')
+            if thorns:
+                reflected = int(dmg_int * thorns.get('reflectRatio', 0.4))
+                if reflected > 0:
+                    attacker['hp'] = max(0, attacker['hp'] - reflected)
+                    if attacker['hp'] == 0:
+                        attacker['isAlive'] = False
+                    if events is not None:
+                        events.append(
+                            {
+                                'type': 'THORNS_REFLECTED',
+                                'defenderId': target['id'],
+                                'attackerId': attacker['id'],
+                                'damage': reflected,
+                                'remainingHp': attacker['hp'],
+                            }
+                        )
+                        if not attacker['isAlive']:
+                            events.append(
+                                {
+                                    'type': 'BOT_ELIMINATED',
+                                    'botId': attacker['id'],
+                                    'eliminatedBy': target['id'],
+                                    'reason': 'THORNS',
+                                }
+                            )
+
+        shield_absorbed = 0
+        final_dmg = dmg_int
+        shield = self.get_status(target, 'SHIELD')
+        if shield or target.get('shieldActive'):
+            base_ratio = shield.get('ratio', 0.5) if shield else 0.5
+            effective_ratio = max(0.0, base_ratio * (1.0 - shield_penetration))
+            final_dmg = int(dmg_int * (1.0 - effective_ratio))
+            shield_absorbed = dmg_int - final_dmg
+            self._remove_status(target, 'SHIELD')
+
+        target['hp'] = max(0, target['hp'] - final_dmg)
+        if target['hp'] == 0:
+            target['isAlive'] = False
+        return final_dmg, shield_absorbed
+
+    def _damage_decoy(self, decoy, damage, events=None, attacker_id=None):
+        decoy['hp'] = max(0, decoy.get('hp', 1) - damage)
+        if decoy['hp'] == 0:
+            self.grid.board_entities = [
+                e for e in self.grid.board_entities if e['id'] != decoy['id']
+            ]
+            if events is not None:
+                events.append(
+                    {
+                        'type': 'DECOY_DESTROYED',
+                        'entityId': decoy['id'],
+                        'ownerId': decoy['ownerId'],
+                        'destroyedBy': attacker_id,
+                    }
+                )
+            return True
+        return False
+
+    def _check_and_trigger_trap(self, bot, events=None):
+        if not self.is_v2 or not bot.get('isAlive') or not bot.get('position'):
+            return
+        trap = self.grid.get_trap_at(
+            bot['position']['x'], bot['position']['y'], bot['id']
+        )
+        if not trap:
+            return
+        self.grid.board_entities = [
+            e for e in self.grid.board_entities if e['id'] != trap['id']
+        ]
+        if events is not None:
+            events.append(
+                {
+                    'type': 'TRAP_TRIGGERED',
+                    'entityId': trap['id'],
+                    'ownerId': trap['ownerId'],
+                    'targetId': bot['id'],
+                    'x': trap['x'],
+                    'y': trap['y'],
+                }
+            )
+        self.apply_status(
+            bot,
+            {
+                'type': 'MP_DEBUFF',
+                'amount': trap.get('mpPenalty', 2),
+                'remainingTurns': 1,
+            },
+            events,
+        )
+
+    def _resolve_forced_move(self, target, dx, dy, distance, events=None, source_id=None):
+        if not target.get('isAlive') or not target.get('position') or distance <= 0:
+            return
+        if self.has_status(target, 'ANCHORED'):
+            if events is not None:
+                events.append(
+                    {
+                        'type': 'FORCED_MOVE_BLOCKED',
+                        'targetId': target['id'],
+                        'reason': 'ANCHORED',
+                    }
+                )
+            return
+
+        from_pos = dict(target['position'])
+        moved = 0
+
+        for step in range(1, distance + 1):
+            nx = target['position']['x'] + dx
+            ny = target['position']['y'] + dy
+
+            collided_with = None
+            collided_entity = None
+
+            if not self.grid.is_within_bounds(nx, ny):
+                collided_with = 'WALL'
+            elif self.grid.is_obstacle(nx, ny):
+                collided_with = 'OBSTACLE'
+            else:
+                other_bot = self.grid.get_bot_at(nx, ny)
+                if other_bot and other_bot['id'] != target['id'] and other_bot.get('isAlive'):
+                    collided_with = 'BOT'
+                    collided_entity = other_bot
+                else:
+                    decoy = self.grid.get_decoy_at(nx, ny)
+                    if decoy:
+                        collided_with = 'DECOY'
+                        collided_entity = decoy
+
+            if collided_with:
+                remaining_cells = distance - (step - 1)
+                collision_damage = remaining_cells * COLLISION_DAMAGE_PER_CELL
+                target['hp'] = max(0, target['hp'] - collision_damage)
+                if target['hp'] == 0:
+                    target['isAlive'] = False
+                if events is not None:
+                    events.append(
+                        {
+                            'type': 'COLLISION_DAMAGED',
+                            'targetId': target['id'],
+                            'remainingCells': remaining_cells,
+                            'damage': collision_damage,
+                            'collidedWith': collided_with,
+                            'remainingHp': target['hp'],
+                        }
+                    )
+                    if not target['isAlive']:
+                        events.append(
+                            {
+                                'type': 'BOT_ELIMINATED',
+                                'botId': target['id'],
+                                'eliminatedBy': source_id,
+                                'reason': 'COLLISION',
+                            }
+                        )
+
+                if collided_with == 'BOT' and collided_entity:
+                    splash = collision_damage // 2
+                    collided_entity['hp'] = max(0, collided_entity['hp'] - splash)
+                    if collided_entity['hp'] == 0:
+                        collided_entity['isAlive'] = False
+                    if events is not None and not collided_entity['isAlive']:
+                        events.append(
+                            {
+                                'type': 'BOT_ELIMINATED',
+                                'botId': collided_entity['id'],
+                                'eliminatedBy': source_id,
+                                'reason': 'COLLISION',
+                            }
+                        )
+                elif collided_with == 'DECOY' and collided_entity:
+                    splash = max(1, collision_damage // 2)
+                    self._damage_decoy(collided_entity, splash, events, source_id)
+                break
+
+            self.grid.force_move_bot(target['id'], {'x': nx, 'y': ny})
+            moved += 1
+            self._check_and_trigger_trap(target, events)
+
+        if moved > 0 and events is not None:
+            events.append(
+                {
+                    'type': 'FORCED_MOVE',
+                    'targetId': target['id'],
+                    'from': from_pos,
+                    'to': dict(target['position']),
+                    'steps': moved,
+                }
+            )
+
+    def _tick_board_entities(self):
+        if not self.is_v2:
+            return
+        kept = []
+        for entity in self.grid.board_entities:
+            next_ttl = entity.get('ttlRounds', 1) - 1
+            if next_ttl <= 0:
+                self.pending_environment_events.append(
+                    {
+                        'type': 'ENTITY_EXPIRED',
+                        'entityId': entity['id'],
+                        'entityType': entity['type'],
+                        'ownerId': entity['ownerId'],
+                    }
+                )
+            else:
+                entity['ttlRounds'] = next_ttl
+                kept.append(entity)
+        self.grid.board_entities = kept
+
+    def _apply_start_of_turn(self, bot):
+        if not self.is_v2 or not bot:
+            return
+        events = []
+
+        poison = self.get_status(bot, 'POISON')
+        if poison and bot.get('isAlive'):
+            dmg = poison['amount'] * poison.get('stacks', 1)
+            bot['hp'] = max(0, bot['hp'] - dmg)
+            events.append(
+                {
+                    'type': 'DOT_DAMAGE',
+                    'botId': bot['id'],
+                    'status': 'POISON',
+                    'damage': dmg,
+                    'remainingHp': bot['hp'],
+                }
+            )
+            if bot['hp'] == 0:
+                bot['isAlive'] = False
+                events.append(
+                    {
+                        'type': 'BOT_ELIMINATED',
+                        'botId': bot['id'],
+                        'eliminatedBy': None,
+                        'reason': 'DOT',
+                    }
+                )
+
+        mp_debuff = self.get_status(bot, 'MP_DEBUFF')
+        mp_penalty = mp_debuff['amount'] if mp_debuff else 0
+
+        cooldowns = bot.get('cooldowns') or {}
+        for key in list(cooldowns.keys()):
+            next_val = cooldowns[key] - 1
+            if next_val <= 0:
+                del cooldowns[key]
+            else:
+                cooldowns[key] = next_val
+
+        next_statuses = []
+        for st in bot.get('statuses') or []:
+            if st.get('type') == 'DAMAGE_BOOST':
+                next_statuses.append(st)
+                continue
+            rem = st.get('remainingTurns', 1) - 1
+            if rem <= 0:
+                events.append(
+                    {
+                        'type': 'STATUS_EXPIRED',
+                        'targetId': bot['id'],
+                        'statusType': st['type'],
+                    }
+                )
+            else:
+                st['remainingTurns'] = rem
+                next_statuses.append(st)
+        bot['statuses'] = next_statuses
+
+        self._sync_shield_flag(bot)
+
+        ap_bonus = bot.get('apBonusNextTurn', 0)
+        mp_bonus = bot.get('mpBonusNextTurn', 0)
+        bot['apBonusNextTurn'] = 0
+        bot['mpBonusNextTurn'] = 0
+
+        if bot.get('isAlive'):
+            bot['ap'] = max(0, bot['maxAp'] + ap_bonus)
+            bot['mp'] = max(0, bot['maxMp'] + mp_bonus - mp_penalty)
+
+        if events:
+            self.pending_transition_events.extend(events)
+        self.check_win_conditions()
+
+    def _apply_end_of_turn_hazard(self, bot):
+        if not self.is_v2 or not bot.get('isAlive') or not bot.get('position'):
+            return
+        if not self.grid.is_hazard(bot['position']):
+            return
+        bot['hp'] = max(0, bot['hp'] - HAZARD_END_OF_TURN_DAMAGE)
+        self.pending_transition_events.append(
+            {
+                'type': 'TILE_EFFECT_TRIGGERED',
+                'tileType': 'HAZARD',
+                'botId': bot['id'],
+                'damage': HAZARD_END_OF_TURN_DAMAGE,
+                'remainingHp': bot['hp'],
+            }
+        )
+        if bot['hp'] == 0:
+            bot['isAlive'] = False
+            self.pending_transition_events.append(
+                {
+                    'type': 'BOT_ELIMINATED',
+                    'botId': bot['id'],
+                    'eliminatedBy': None,
+                    'reason': 'HAZARD',
+                }
+            )
+        self.check_win_conditions()
 
     def get_opponent(self, bot_id):
         if self.bot1 and bot_id == self.bot1.get('id'):
@@ -650,6 +1216,11 @@ class CombatLoop:
         if self.is_game_over():
             return False
 
+        if self.is_v2:
+            self._apply_end_of_turn_hazard(self.active_bot)
+            if self.is_game_over():
+                return False
+
         if self.active_bot['id'] == self.bot1['id']:
             self.active_bot = self.bot2
         else:
@@ -657,15 +1228,385 @@ class CombatLoop:
             if self.round_number > self.max_rounds:
                 self.check_win_conditions()
                 return False
-            self.bot1['ap'] = self.bot1['maxAp']
-            self.bot2['ap'] = self.bot2['maxAp']
             if self.is_v2:
-                self.bot1['mp'] = self.bot1['maxMp']
+                self._tick_board_entities()
+                self.bot2['ap'] = self.bot2['maxAp']
                 self.bot2['mp'] = self.bot2['maxMp']
+            else:
+                self.bot1['ap'] = self.bot1['maxAp']
+                self.bot2['ap'] = self.bot2['maxAp']
             self.active_bot = self.bot1
+
+        if self.is_v2:
+            self._apply_start_of_turn(self.active_bot)
+            return not self.is_game_over()
 
         self.active_bot['shieldActive'] = False
         return True
+
+    def _collect_aoe_targets(self, caster, center_pos, aoe, include_self=False):
+        targets = []
+        radius = aoe.get('radius', 0) if isinstance(aoe, dict) else 0
+        shape = aoe.get('shape', 'none') if isinstance(aoe, dict) else 'none'
+
+        def in_aoe(pos):
+            if not pos:
+                return False
+            dx = abs(pos['x'] - center_pos['x'])
+            dy = abs(pos['y'] - center_pos['y'])
+            if shape == 'circle':
+                return dx + dy <= radius
+            if shape == 'cross':
+                return (dx == 0 and dy <= radius) or (dy == 0 and dx <= radius)
+            return dx == 0 and dy == 0
+
+        for bot in (self.bot1, self.bot2):
+            if not bot or not bot.get('isAlive') or not bot.get('position'):
+                continue
+            if not include_self and bot['id'] == caster['id']:
+                continue
+            if in_aoe(bot['position']):
+                targets.append(('BOT', bot))
+
+        for entity in list(self.grid.board_entities):
+            if entity.get('type') != 'DECOY':
+                continue
+            if in_aoe({'x': entity['x'], 'y': entity['y']}):
+                targets.append(('DECOY', entity))
+
+        return targets
+
+    def _execute_cast_v2(self, bot, raw_action):
+        raw_spell_id = raw_action.get('spellId')
+        spell_id = str(raw_spell_id).strip().lower() if isinstance(raw_spell_id, str) else ''
+        spell = get_spell_by_id(spell_id)
+        if not spell:
+            return {'success': False, 'reason': 'UNKNOWN_SPELL'}
+        if spell['className'] != bot.get('class'):
+            return {'success': False, 'reason': 'SKILL_NOT_ALLOWED_FOR_CLASS'}
+        if isinstance(bot.get('loadout'), list) and spell['id'] not in bot['loadout']:
+            return {'success': False, 'reason': 'SPELL_NOT_IN_LOADOUT'}
+        cooldowns = bot.setdefault('cooldowns', {})
+        if cooldowns.get(spell['id'], 0) > 0:
+            return {
+                'success': False,
+                'reason': 'SPELL_ON_COOLDOWN',
+                'cooldown': cooldowns[spell['id']],
+            }
+        if bot['ap'] < spell['apCost']:
+            return {'success': False, 'reason': 'INSUFFICIENT_AP'}
+        if bot['mp'] < spell['mpCost']:
+            return {'success': False, 'reason': 'INSUFFICIENT_MP'}
+
+        opponent = self.get_opponent(bot['id'])
+        events = []
+        target_pos = None
+        target_bot = None
+        target_decoy = None
+        direction = None
+
+        targeting = spell['targeting']
+        if targeting == 'self':
+            target_pos = dict(bot['position'])
+        elif targeting == 'direction':
+            raw_dir = raw_action.get('direction')
+            direction = str(raw_dir).upper() if isinstance(raw_dir, str) else ''
+            if direction not in DIRECTION_DELTAS:
+                return {'success': False, 'reason': 'INVALID_DIRECTION'}
+        else:
+            raw_target = raw_action.get('target')
+            if _is_valid_grid_point(raw_target):
+                target_pos = {'x': raw_target['x'], 'y': raw_target['y']}
+            elif isinstance(raw_target, dict) and _is_valid_grid_point(raw_target.get('position')):
+                pos = raw_target['position']
+                target_pos = {'x': pos['x'], 'y': pos['y']}
+            elif targeting != 'cell':
+                target_id = raw_action.get('targetId')
+                if target_id:
+                    if opponent and target_id == opponent['id']:
+                        target_bot = opponent
+                        target_pos = dict(opponent['position'])
+                    else:
+                        return {'success': False, 'reason': 'INVALID_TARGET'}
+                elif opponent and opponent.get('isAlive'):
+                    target_bot = opponent
+                    target_pos = dict(opponent['position'])
+
+            if not target_pos or not self.grid.is_within_bounds(target_pos['x'], target_pos['y']):
+                return {'success': False, 'reason': 'INVALID_TARGET'}
+
+            dist = self.grid.get_distance(bot['position'], target_pos)
+            if dist < spell['minRange']:
+                return {
+                    'success': False,
+                    'reason': 'BELOW_MIN_RANGE',
+                    'distance': dist,
+                    'minRange': spell['minRange'],
+                }
+            eff_max = self._effective_range(bot, spell['maxRange'], targeting)
+            if dist > eff_max:
+                return {
+                    'success': False,
+                    'reason': 'OUT_OF_RANGE',
+                    'distance': dist,
+                    'range': eff_max,
+                }
+            if (
+                spell['lineOnly']
+                and bot['position']['x'] != target_pos['x']
+                and bot['position']['y'] != target_pos['y']
+            ):
+                return {'success': False, 'reason': 'NOT_IN_LINE'}
+            if (
+                spell['requiresLoS']
+                and not self.grid.has_line_of_sight(bot['position'], target_pos)
+            ):
+                return {'success': False, 'reason': 'LINE_OF_SIGHT_BLOCKED'}
+
+            if targeting == 'cell':
+                if not self.grid.is_cell_free(target_pos['x'], target_pos['y']):
+                    return {'success': False, 'reason': 'CELL_OCCUPIED'}
+            elif targeting in ('enemy', 'enemy_or_cell'):
+                if not target_bot:
+                    if (
+                        opponent
+                        and opponent.get('isAlive')
+                        and opponent['position']['x'] == target_pos['x']
+                        and opponent['position']['y'] == target_pos['y']
+                    ):
+                        target_bot = opponent
+                    else:
+                        target_decoy = self.grid.get_decoy_at(target_pos['x'], target_pos['y'])
+                if targeting == 'enemy' and not target_bot and not target_decoy:
+                    return {'success': False, 'reason': 'INVALID_TARGET'}
+
+        bot['ap'] -= spell['apCost']
+        bot['mp'] -= spell['mpCost']
+        if spell['cooldownTurns'] > 0:
+            cooldowns[spell['id']] = spell['cooldownTurns']
+
+        total_damage = 0
+        total_absorbed = 0
+        steps_moved = 0
+
+        for effect in spell['effects']:
+            eff_type = effect['type']
+            if eff_type == 'DASH':
+                delta = DIRECTION_DELTAS[direction]
+                prev = dict(bot['position'])
+                for _ in range(effect['maxSteps']):
+                    nxt = {
+                        'x': bot['position']['x'] + delta[0],
+                        'y': bot['position']['y'] + delta[1],
+                    }
+                    if not self.grid.move_bot(bot['id'], nxt):
+                        break
+                    steps_moved += 1
+                    self._check_and_trigger_trap(bot, events)
+                bot['direction'] = direction
+                if steps_moved > 0:
+                    events.append(
+                        {
+                            'type': 'BOT_MOVED',
+                            'botId': bot['id'],
+                            'from': prev,
+                            'to': dict(bot['position']),
+                            'direction': direction,
+                        }
+                    )
+            elif eff_type == 'DAMAGE_IF_ADJACENT':
+                if (
+                    opponent
+                    and opponent.get('isAlive')
+                    and self.grid.get_distance(bot['position'], opponent['position']) == 1
+                    and self.grid.has_line_of_sight(bot['position'], opponent['position'])
+                ):
+                    dmg, absorbed = self._apply_direct_damage(
+                        bot, opponent, effect['amount'], events=events
+                    )
+                    total_damage += dmg
+                    total_absorbed += absorbed
+                    target_bot = opponent
+                    if not opponent['isAlive']:
+                        events.append(
+                            {
+                                'type': 'BOT_ELIMINATED',
+                                'botId': opponent['id'],
+                                'eliminatedBy': bot['id'],
+                            }
+                        )
+            elif eff_type == 'TELEPORT':
+                prev = dict(bot['position'])
+                self.grid.teleport_bot(bot['id'], target_pos)
+                events.append(
+                    {
+                        'type': 'BOT_TELEPORTED',
+                        'botId': bot['id'],
+                        'from': prev,
+                        'to': dict(bot['position']),
+                        'spellId': spell['id'],
+                    }
+                )
+                self._check_and_trigger_trap(bot, events)
+            elif eff_type == 'DAMAGE':
+                aoe = spell.get('aoe') or {}
+                if aoe.get('shape') and aoe['shape'] != 'none':
+                    hits = self._collect_aoe_targets(
+                        bot, target_pos, aoe, bool(effect.get('includeSelf'))
+                    )
+                    for kind, entity in hits:
+                        if kind == 'BOT':
+                            dmg, absorbed = self._apply_direct_damage(
+                                bot,
+                                entity,
+                                effect['amount'],
+                                shield_penetration=effect.get('shieldPenetration', 0.0),
+                                events=events,
+                            )
+                            total_damage += dmg
+                            total_absorbed += absorbed
+                            if not entity['isAlive']:
+                                events.append(
+                                    {
+                                        'type': 'BOT_ELIMINATED',
+                                        'botId': entity['id'],
+                                        'eliminatedBy': bot['id'],
+                                    }
+                                )
+                        else:
+                            self._damage_decoy(entity, effect['amount'], events, bot['id'])
+                elif target_bot and target_bot.get('isAlive'):
+                    dmg, absorbed = self._apply_direct_damage(
+                        bot,
+                        target_bot,
+                        effect['amount'],
+                        shield_penetration=effect.get('shieldPenetration', 0.0),
+                        events=events,
+                    )
+                    total_damage += dmg
+                    total_absorbed += absorbed
+                    if not target_bot['isAlive']:
+                        events.append(
+                            {
+                                'type': 'BOT_ELIMINATED',
+                                'botId': target_bot['id'],
+                                'eliminatedBy': bot['id'],
+                            }
+                        )
+                elif target_decoy:
+                    self._damage_decoy(target_decoy, effect['amount'], events, bot['id'])
+            elif eff_type == 'PUSH' and target_bot and target_bot.get('isAlive'):
+                raw_dx = target_bot['position']['x'] - bot['position']['x']
+                raw_dy = target_bot['position']['y'] - bot['position']['y']
+                dx = 0 if raw_dx == 0 else (1 if raw_dx > 0 else -1)
+                dy = 0 if raw_dy == 0 else (1 if raw_dy > 0 else -1)
+                self._resolve_forced_move(
+                    target_bot, dx, dy, effect['distance'], events, bot['id']
+                )
+            elif eff_type == 'PULL' and target_bot and target_bot.get('isAlive'):
+                raw_dx = bot['position']['x'] - target_bot['position']['x']
+                raw_dy = bot['position']['y'] - target_bot['position']['y']
+                dx = 0 if raw_dx == 0 else (1 if raw_dx > 0 else -1)
+                dy = 0 if raw_dy == 0 else (1 if raw_dy > 0 else -1)
+                self._resolve_forced_move(
+                    target_bot, dx, dy, effect['distance'], events, bot['id']
+                )
+            elif eff_type == 'STATUS':
+                status_target = bot if targeting == 'self' else target_bot
+                if status_target and status_target.get('isAlive'):
+                    spec = {
+                        'type': effect['status'],
+                        'remainingTurns': effect.get('durationTurns', 1),
+                    }
+                    for field in ('ratio', 'reflectRatio', 'damageBonus', 'mpBonus', 'amount'):
+                        if field in effect:
+                            spec[field] = effect[field]
+                    self.apply_status(status_target, spec, events)
+                    if effect['status'] == 'RAGE' and effect.get('mpBonus'):
+                        bot['mp'] += effect['mpBonus']
+            elif eff_type == 'HEAL':
+                healed = min(bot['maxHp'] - bot['hp'], effect['amount'])
+                bot['hp'] += healed
+                events.append(
+                    {
+                        'type': 'HEAL_APPLIED',
+                        'targetId': bot['id'],
+                        'amount': healed,
+                        'remainingHp': bot['hp'],
+                    }
+                )
+            elif eff_type == 'SUMMON':
+                existing_owned = [
+                    e
+                    for e in self.grid.board_entities
+                    if e['type'] == effect['entityType'] and e['ownerId'] == bot['id']
+                ]
+                if len(existing_owned) >= effect.get('maxPerPlayer', 1):
+                    oldest = existing_owned[0]
+                    self.grid.board_entities = [
+                        e for e in self.grid.board_entities if e['id'] != oldest['id']
+                    ]
+                    events.append(
+                        {
+                            'type': 'ENTITY_EXPIRED',
+                            'entityId': oldest['id'],
+                            'entityType': oldest['type'],
+                            'ownerId': oldest['ownerId'],
+                        }
+                    )
+                self._entity_seq += 1
+                entity = {
+                    'id': '{0}_{1}'.format(effect['entityType'].lower(), self._entity_seq),
+                    'type': effect['entityType'],
+                    'ownerId': bot['id'],
+                    'x': target_pos['x'],
+                    'y': target_pos['y'],
+                    'ttlRounds': effect['ttlRounds'],
+                }
+                if effect['entityType'] == 'DECOY':
+                    entity['hp'] = effect.get('hp', 1)
+                if effect.get('mpPenalty'):
+                    entity['mpPenalty'] = effect['mpPenalty']
+                self.grid.board_entities.append(entity)
+                events.append(
+                    {
+                        'type': 'TRAP_PLACED' if effect['entityType'] == 'TRAP' else 'DECOY_SPAWNED',
+                        'entity': dict(entity),
+                    }
+                )
+
+        events.insert(
+            0,
+            {
+                'type': 'SPELL_CAST',
+                'spellId': spell['id'],
+                'botId': bot['id'],
+                'targetId': target_bot['id'] if target_bot else None,
+                'targetPos': dict(target_pos) if target_pos else None,
+                'damage': total_damage,
+                'shieldAbsorbed': total_absorbed,
+            },
+        )
+
+        game_over = self.check_win_conditions()
+        if not game_over and bot['ap'] == 0 and bot['mp'] == 0:
+            self.next_turn()
+
+        return {
+            'success': True,
+            'action': 'CAST',
+            'spellId': spell['id'],
+            'targetId': target_bot['id'] if target_bot else None,
+            'stepsMoved': steps_moved,
+            'damage': total_damage,
+            'shieldAbsorbed': total_absorbed,
+            'apRemaining': bot['ap'],
+            'mpRemaining': bot['mp'],
+            'apSpent': spell['apCost'],
+            'mpSpent': spell['mpCost'],
+            'elimination': (not opponent['isAlive']) if opponent else False,
+            'events': events,
+        }
 
     def execute_action(self, bot_id, action):
         if self.status != 'IN_PROGRESS':
@@ -684,6 +1625,21 @@ class CombatLoop:
 
         if cost is None:
             return {'success': False, 'reason': 'INVALID_ACTION_TYPE'}
+
+        if action_type == 'CAST':
+            if not self.is_v2:
+                return {'success': False, 'reason': 'INVALID_ACTION_TYPE'}
+            return self._execute_cast_v2(bot, action)
+
+        if self.is_v2 and action_type in CLASS_SKILLS:
+            alias_map = {
+                'CHARGE': 'charge',
+                'SHIELD': 'shield',
+                'SNIPE': 'piercing_snipe',
+            }
+            payload = dict(action)
+            payload['spellId'] = alias_map[action_type]
+            return self._execute_cast_v2(bot, payload)
 
         required_class = CLASS_SKILLS.get(action_type)
         if required_class and bot.get('class') != required_class:
@@ -722,8 +1678,10 @@ class CombatLoop:
             if not self.grid.move_bot(bot['id'], target_pos):
                 return {'success': False, 'reason': 'ILLEGAL_MOVE'}
 
+            events = []
             if self.is_v2:
                 bot['mp'] -= cost
+                self._check_and_trigger_trap(bot, events)
             else:
                 bot['ap'] -= cost
             if direction:
@@ -747,6 +1705,8 @@ class CombatLoop:
                 result['mpRemaining'] = bot['mp']
                 result['apSpent'] = 0
                 result['mpSpent'] = cost
+            if events:
+                result['events'] = events
             return result
 
         if bot['ap'] < cost:
@@ -757,27 +1717,46 @@ class CombatLoop:
             if not opponent or not opponent['isAlive']:
                 return {'success': False, 'reason': 'NO_TARGET'}
 
+            target_decoy = None
+            raw_target = action.get('target')
+            if self.is_v2 and _is_valid_grid_point(raw_target):
+                target_decoy = self.grid.get_decoy_at(raw_target['x'], raw_target['y'])
+
             target_id = action.get('targetId')
-            if target_id and target_id != opponent['id']:
+            if not target_decoy and target_id and target_id != opponent['id']:
                 return {'success': False, 'reason': 'INVALID_TARGET_ID'}
 
-            dist = self.grid.get_distance(bot['position'], opponent['position'])
-            if dist > bot['range']:
+            target_pos = (
+                {'x': target_decoy['x'], 'y': target_decoy['y']}
+                if target_decoy
+                else opponent['position']
+            )
+            dist = self.grid.get_distance(bot['position'], target_pos)
+            eff_range = self._effective_range(bot, bot['range'], 'enemy')
+            if dist > eff_range:
                 return {
                     'success': False,
                     'reason': 'OUT_OF_RANGE',
                     'distance': dist,
-                    'range': bot['range'],
+                    'range': eff_range,
                 }
 
-            if not self.grid.has_line_of_sight(bot['position'], opponent['position']):
+            if not self.grid.has_line_of_sight(bot['position'], target_pos):
                 return {
                     'success': False,
                     'reason': 'LINE_OF_SIGHT_BLOCKED',
                 }
 
             bot['ap'] -= cost
-            damage, shield_absorbed = self._apply_damage(opponent, bot['damage'])
+            events = []
+            if target_decoy:
+                self._damage_decoy(target_decoy, bot['damage'], events, bot['id'])
+                damage = bot['damage']
+                shield_absorbed = 0
+            else:
+                damage, shield_absorbed = self._apply_direct_damage(
+                    bot, opponent, bot['damage'], events=events
+                )
 
             game_over = self.check_win_conditions()
             should_end_turn = (
@@ -791,17 +1770,19 @@ class CombatLoop:
             res = {
                 'success': True,
                 'action': 'ATTACK',
-                'targetId': opponent['id'],
+                'targetId': target_decoy['id'] if target_decoy else opponent['id'],
                 'damage': damage,
                 'shieldAbsorbed': shield_absorbed,
-                'targetHp': opponent['hp'],
+                'targetHp': target_decoy['hp'] if target_decoy else opponent['hp'],
                 'apRemaining': bot['ap'],
-                'elimination': not opponent['isAlive'],
+                'elimination': False if target_decoy else (not opponent['isAlive']),
             }
             if self.is_v2:
                 res['mpRemaining'] = bot['mp']
                 res['apSpent'] = cost
                 res['mpSpent'] = 0
+            if events:
+                res['events'] = events
             return res
 
         if action_type == 'SHIELD':
@@ -991,6 +1972,8 @@ class MatchLogger:
             grid_meta['template'] = template
         if symmetry:
             grid_meta['symmetry'] = symmetry
+        if grid.tactical_tiles:
+            grid_meta['tacticalTiles'] = [dict(t) for t in grid.tactical_tiles]
 
         metadata = {
             'engineVersion': engine_version or DEFAULT_ENGINE_VERSION,
@@ -1009,6 +1992,11 @@ class MatchLogger:
                     'damage': b['damage'],
                     'maxAp': b['maxAp'],
                     **({'maxMp': b['maxMp']} if b.get('maxMp') is not None else {}),
+                    **(
+                        {'loadout': list(b['loadout'])}
+                        if isinstance(b.get('loadout'), list)
+                        else {}
+                    ),
                     'initialPosition': (
                         dict(b['position']) if b.get('position') else None
                     ),
@@ -1055,6 +2043,10 @@ class MatchLogger:
             round_entry['obstaclesActive'] = bool(env_result['obstaclesActive'])
         if 'safeZone' in env_result and env_result['safeZone']:
             round_entry['safeZone'] = dict(env_result['safeZone'])
+        if isinstance(env_result.get('boardEntities'), list):
+            round_entry['boardEntities'] = [
+                dict(e) for e in env_result['boardEntities']
+            ]
         for evt in env_result.get('events') or []:
             copy_evt = dict(evt)
             if 'safeZone' in copy_evt and isinstance(copy_evt['safeZone'], dict):
@@ -1085,6 +2077,16 @@ class MatchLogger:
                     'direction': b.get('direction', 'EAST'),
                     'isAlive': b.get('isAlive', True),
                     'shieldActive': bool(b.get('shieldActive', False)),
+                    **(
+                        {'statuses': [dict(s) for s in b['statuses']]}
+                        if isinstance(b.get('statuses'), list)
+                        else {}
+                    ),
+                    **(
+                        {'cooldowns': dict(b['cooldowns'])}
+                        if isinstance(b.get('cooldowns'), dict)
+                        else {}
+                    ),
                 }
                 for b in bot_states
             ],

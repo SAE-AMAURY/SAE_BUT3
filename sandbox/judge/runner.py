@@ -89,6 +89,12 @@ def _build_bot_view(bot):
         view_data['mp'] = bot['mp']
     if bot.get('maxMp') is not None:
         view_data['maxMp'] = bot['maxMp']
+    if isinstance(bot.get('statuses'), list):
+        view_data['statuses'] = [dict(s) for s in bot['statuses']]
+    if isinstance(bot.get('cooldowns'), dict):
+        view_data['cooldowns'] = dict(bot['cooldowns'])
+    if isinstance(bot.get('loadout'), list):
+        view_data['loadout'] = list(bot['loadout'])
     return BotView(**view_data)
 
 
@@ -229,6 +235,29 @@ class GameContext:
         self._queued_action = action
         return action
 
+    def cast(self, spell_id, target=None):
+        action = {'type': 'CAST', 'spellId': str(spell_id)}
+        if isinstance(target, str):
+            action['direction'] = target.upper()
+        elif isinstance(target, dict):
+            if target.get('id'):
+                action['targetId'] = target['id']
+            pos = target.get('position') if isinstance(target.get('position'), dict) else target
+            if 'x' in pos and 'y' in pos:
+                action['target'] = {'x': pos['x'], 'y': pos['y']}
+        self._queued_action = action
+        return action
+
+    def get_cooldowns(self):
+        return dict(self._raw_self.get('cooldowns') or {})
+
+    def get_statuses(self, target=None):
+        bot = target if isinstance(target, dict) else self._raw_self
+        return [dict(s) for s in (bot.get('statuses') or [])]
+
+    def get_entities(self):
+        return [dict(e) for e in getattr(self._grid, 'board_entities', [])]
+
 
 def compile_bot_script(code):
     """Compile un script joueur et retourne (on_tick_fn, compile_error)."""
@@ -270,6 +299,8 @@ def _bot_states_snapshot(bot1, bot2, is_v2=False):
             entry['maxAp'] = b.get('maxAp')
             entry['mp'] = b.get('mp')
             entry['maxMp'] = b.get('maxMp')
+            entry['statuses'] = [dict(s) for s in (b.get('statuses') or [])]
+            entry['cooldowns'] = dict(b.get('cooldowns') or {})
         states.append(entry)
     return states
 
@@ -314,6 +345,7 @@ def run_match(payload):
         height=grid_opts.get('height', V2_MAP_LIMITS['defaultHeight'] if is_v2 else 6),
         obstacles=grid_opts.get('obstacles') or [],
         spawns=grid_opts.get('spawns'),
+        tactical_tiles=grid_opts.get('tacticalTiles') or [],
     )
 
     bot1 = dict(payload.get('bot1') or {'id': 'bot1', 'name': 'Bot 1', 'class': 'Guerrier'})
@@ -366,6 +398,10 @@ def run_match(payload):
         if round_number != last_logged_env_round:
             last_logged_env_round = round_number
             env_result = combat.apply_round_environment()
+            if is_v2:
+                env_result['boardEntities'] = [
+                    dict(e) for e in grid.board_entities
+                ]
             logger.log_round_environment(round_number, env_result)
             if combat.is_game_over():
                 break
@@ -429,7 +465,9 @@ def run_match(payload):
 
         events = []
         if result.get('success'):
-            if action['type'] == 'MOVE':
+            if result.get('action') == 'CAST' and isinstance(result.get('events'), list):
+                events.extend(result['events'])
+            elif action['type'] == 'MOVE':
                 events.append(
                     {
                         'type': 'BOT_MOVED',
@@ -439,17 +477,21 @@ def run_match(payload):
                         'direction': active_bot['direction'],
                     }
                 )
+                if isinstance(result.get('events'), list):
+                    events.extend(result['events'])
             elif action['type'] == 'ATTACK':
                 events.append(
                     {
                         'type': 'ATTACK_RESOLVED',
                         'attackerId': active_bot['id'],
-                        'targetId': opponent['id'] if opponent else None,
+                        'targetId': result.get('targetId') or (opponent['id'] if opponent else None),
                         'damage': result.get('damage'),
                         'shieldAbsorbed': result.get('shieldAbsorbed', 0),
-                        'remainingHp': opponent['hp'] if opponent else None,
+                        'remainingHp': result.get('targetHp', opponent['hp'] if opponent else None),
                     }
                 )
+                if isinstance(result.get('events'), list):
+                    events.extend(result['events'])
                 if result.get('elimination'):
                     events.append(
                         {
@@ -535,6 +577,11 @@ def run_match(payload):
                 if is_v2:
                     active_bot['mp'] = 0
                 combat.next_turn()
+
+        if is_v2:
+            transition_events = combat.consume_transition_events()
+            if transition_events:
+                events.extend(transition_events)
 
         logger.log_turn(
             bot_id=active_bot['id'],

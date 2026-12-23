@@ -28,6 +28,18 @@ import {
   generateV2Map,
 } from './mapGenerator.js';
 import {
+  ARCHETYPES_V2,
+  SPELLS_BY_ID,
+  COLLISION_DAMAGE_PER_CELL,
+  HAZARD_END_OF_TURN_DAMAGE,
+  MIN_LOADOUT_SIZE,
+  MAX_LOADOUT_SIZE,
+  getSpellById,
+  getClassSpells,
+  getDefaultLoadout,
+  validateLoadout,
+} from './spells.js';
+import {
   DEFAULT_SUDDEN_DEATH_CONFIG,
   normalizeSuddenDeathConfig,
   computeSafeZone,
@@ -67,6 +79,16 @@ export {
   normalizeSuddenDeathConfig,
   computeSafeZone,
   isWithinSafeZone,
+  ARCHETYPES_V2,
+  SPELLS_BY_ID,
+  COLLISION_DAMAGE_PER_CELL,
+  HAZARD_END_OF_TURN_DAMAGE,
+  MIN_LOADOUT_SIZE,
+  MAX_LOADOUT_SIZE,
+  getSpellById,
+  getClassSpells,
+  getDefaultLoadout,
+  validateLoadout,
 };
 
 /**
@@ -149,7 +171,15 @@ export function simulateMatch({
       id: bot1.id,
       hp: bot1.hp,
       ap: bot1.ap,
-      ...(isV2 ? { maxAp: bot1.maxAp, mp: bot1.mp, maxMp: bot1.maxMp } : {}),
+      ...(isV2
+        ? {
+            maxAp: bot1.maxAp,
+            mp: bot1.mp,
+            maxMp: bot1.maxMp,
+            statuses: (bot1.statuses || []).map((s) => ({ ...s })),
+            cooldowns: { ...(bot1.cooldowns || {}) },
+          }
+        : {}),
       position: { ...bot1.position },
       direction: bot1.direction,
       isAlive: bot1.isAlive,
@@ -159,7 +189,15 @@ export function simulateMatch({
       id: bot2.id,
       hp: bot2.hp,
       ap: bot2.ap,
-      ...(isV2 ? { maxAp: bot2.maxAp, mp: bot2.mp, maxMp: bot2.maxMp } : {}),
+      ...(isV2
+        ? {
+            maxAp: bot2.maxAp,
+            mp: bot2.mp,
+            maxMp: bot2.maxMp,
+            statuses: (bot2.statuses || []).map((s) => ({ ...s })),
+            cooldowns: { ...(bot2.cooldowns || {}) },
+          }
+        : {}),
       position: { ...bot2.position },
       direction: bot2.direction,
       isAlive: bot2.isAlive,
@@ -178,7 +216,10 @@ export function simulateMatch({
     if (roundNumber !== lastLoggedEnvRound) {
       lastLoggedEnvRound = roundNumber;
       const envResult = combat.applyRoundEnvironment();
-      logger.logRoundEnvironment(roundNumber, envResult);
+      logger.logRoundEnvironment(roundNumber, {
+        ...envResult,
+        ...(isV2 ? { boardEntities: grid.boardEntities } : {}),
+      });
       if (combat.isGameOver()) {
         break;
       }
@@ -237,7 +278,9 @@ export function simulateMatch({
     const events = [];
 
     if (result.success) {
-      if (actionType === 'MOVE') {
+      if (result.action === 'CAST' && Array.isArray(result.events)) {
+        events.push(...result.events);
+      } else if (actionType === 'MOVE') {
         events.push({
           type: 'BOT_MOVED',
           botId: activeBot.id,
@@ -245,15 +288,21 @@ export function simulateMatch({
           to: { ...activeBot.position },
           direction: activeBot.direction,
         });
+        if (Array.isArray(result.events)) {
+          events.push(...result.events);
+        }
       } else if (actionType === 'ATTACK') {
         events.push({
           type: 'ATTACK_RESOLVED',
           attackerId: activeBot.id,
-          targetId: opponent?.id,
+          targetId: result.targetId ?? opponent?.id,
           damage: result.damage,
           shieldAbsorbed: result.shieldAbsorbed ?? 0,
-          remainingHp: opponent?.hp,
+          remainingHp: result.targetHp ?? opponent?.hp,
         });
+        if (Array.isArray(result.events)) {
+          events.push(...result.events);
+        }
         if (result.elimination) {
           events.push({
             type: 'BOT_ELIMINATED',
@@ -335,6 +384,13 @@ export function simulateMatch({
           activeBot.mp = 0;
         }
         combat.nextTurn();
+      }
+    }
+
+    if (isV2) {
+      const transitionEvents = combat.consumeTransitionEvents();
+      if (transitionEvents.length > 0) {
+        events.push(...transitionEvents);
       }
     }
 

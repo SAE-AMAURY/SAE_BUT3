@@ -50,6 +50,10 @@ export class MatchLogger {
           obstacles: grid?.obstacles
             ? grid.obstacles.map((o) => ({ ...o }))
             : [],
+          ...(Array.isArray(grid?.tacticalTiles) &&
+          grid.tacticalTiles.length > 0
+            ? { tacticalTiles: grid.tacticalTiles.map((t) => ({ ...t })) }
+            : {}),
         },
         bots: bots.map((b) => ({
           id: b.id,
@@ -60,6 +64,7 @@ export class MatchLogger {
           damage: b.damage,
           maxAp: b.maxAp,
           ...(b.maxMp !== undefined ? { maxMp: b.maxMp } : {}),
+          ...(Array.isArray(b.loadout) ? { loadout: [...b.loadout] } : {}),
           initialPosition: b.position ? { ...b.position } : null,
           initialDirection: b.direction || 'EAST',
         })),
@@ -100,7 +105,7 @@ export class MatchLogger {
 
   logRoundEnvironment(
     roundNumber,
-    { safeZone, obstaclesActive, events = [] } = {}
+    { safeZone, obstaclesActive, events = [], boardEntities = undefined } = {}
   ) {
     const round = this.startRound(roundNumber);
     if (typeof obstaclesActive === 'boolean') {
@@ -108,6 +113,9 @@ export class MatchLogger {
     }
     if (safeZone) {
       round.safeZone = { ...safeZone };
+    }
+    if (Array.isArray(boardEntities)) {
+      round.boardEntities = boardEntities.map((e) => ({ ...e }));
     }
     if (Array.isArray(events) && events.length > 0) {
       round.environmentEvents.push(
@@ -148,6 +156,12 @@ export class MatchLogger {
         direction: b.direction || 'EAST',
         isAlive: b.isAlive !== false && (b.hp === undefined || b.hp > 0),
         shieldActive: Boolean(b.shieldActive),
+        ...(Array.isArray(b.statuses)
+          ? { statuses: b.statuses.map((s) => ({ ...s })) }
+          : {}),
+        ...(b.cooldowns && typeof b.cooldowns === 'object'
+          ? { cooldowns: { ...b.cooldowns } }
+          : {}),
       })),
     };
 

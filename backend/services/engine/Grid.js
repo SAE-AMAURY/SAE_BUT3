@@ -8,7 +8,13 @@ import {
  * Issue #29 : Matrice de jeu (coordonnées X/Y) et positionnement initial.
  */
 export class Grid {
-  constructor({ width = 10, height = 10, obstacles = [], spawns = null } = {}) {
+  constructor({
+    width = 10,
+    height = 10,
+    obstacles = [],
+    spawns = null,
+    tacticalTiles = [],
+  } = {}) {
     if (
       !Number.isInteger(width) ||
       !Number.isInteger(height) ||
@@ -22,6 +28,21 @@ export class Grid {
     this.height = height;
     this.obstacles = obstacles.map((obs) => ({ x: obs.x, y: obs.y }));
     this.obstacleKeySet = new Set(this.obstacles.map((o) => `${o.x},${o.y}`));
+    this.tacticalTiles = Array.isArray(tacticalTiles)
+      ? tacticalTiles
+          .filter(
+            (t) =>
+              t &&
+              Number.isInteger(t.x) &&
+              Number.isInteger(t.y) &&
+              typeof t.type === 'string'
+          )
+          .map((t) => ({ x: t.x, y: t.y, type: t.type.toUpperCase() }))
+      : [];
+    this.tacticalTileMap = new Map(
+      this.tacticalTiles.map((t) => [`${t.x},${t.y}`, t])
+    );
+    this.boardEntities = [];
     this.spawns =
       spawns && spawns.p1 && spawns.p2
         ? {
@@ -56,11 +77,52 @@ export class Grid {
     return removedCount;
   }
 
+  getTacticalTileAt(x, y) {
+    return this.tacticalTileMap.get(`${x},${y}`) || null;
+  }
+
+  isHighGround(pos) {
+    if (!pos) return false;
+    const tile = this.getTacticalTileAt(pos.x, pos.y);
+    return tile?.type === 'HIGH_GROUND';
+  }
+
+  isHazard(pos) {
+    if (!pos) return false;
+    const tile = this.getTacticalTileAt(pos.x, pos.y);
+    return tile?.type === 'HAZARD';
+  }
+
+  getDecoyAt(x, y) {
+    return (
+      this.boardEntities.find(
+        (e) => e.type === 'DECOY' && e.x === x && e.y === y && (e.hp ?? 1) > 0
+      ) || null
+    );
+  }
+
+  getTrapAt(x, y, ownerIdToIgnore = null) {
+    return (
+      this.boardEntities.find(
+        (e) =>
+          e.type === 'TRAP' &&
+          e.x === x &&
+          e.y === y &&
+          (ownerIdToIgnore === null || e.ownerId !== ownerIdToIgnore)
+      ) || null
+    );
+  }
+
+  hasBlockingDecoyAt(x, y) {
+    return Boolean(this.getDecoyAt(x, y));
+  }
+
   isCellFree(x, y) {
     return (
       this.isWithinBounds(x, y) &&
       !this.isObstacle(x, y) &&
-      !this.occupiedCells.has(`${x},${y}`)
+      !this.occupiedCells.has(`${x},${y}`) &&
+      !this.hasBlockingDecoyAt(x, y)
     );
   }
 
@@ -84,7 +146,8 @@ export class Grid {
     return checkLineOfSight(posA, posB, {
       width: this.width,
       height: this.height,
-      isObstacle: (x, y) => this.isObstacle(x, y),
+      isObstacle: (x, y) =>
+        this.isObstacle(x, y) || this.hasBlockingDecoyAt(x, y),
     });
   }
 
@@ -137,6 +200,21 @@ export class Grid {
     return true;
   }
 
+  teleportBot(botId, targetPos) {
+    const bot = this.bots.get(botId);
+    if (!bot || !bot.position || !targetPos) return false;
+    if (!this.isCellFree(targetPos.x, targetPos.y)) return false;
+
+    this.occupiedCells.delete(`${bot.position.x},${bot.position.y}`);
+    bot.position = { x: targetPos.x, y: targetPos.y };
+    this.occupiedCells.set(`${targetPos.x},${targetPos.y}`, bot.id);
+    return true;
+  }
+
+  forceMoveBot(botId, targetPos) {
+    return this.teleportBot(botId, targetPos);
+  }
+
   setInitialPositions(bot1, bot2, spawns = null) {
     const resolvedSpawns = spawns ?? this.spawns;
     const midY = Math.floor(this.height / 2);
@@ -160,7 +238,7 @@ export class Grid {
   }
 
   getSnapshot() {
-    return {
+    const snapshot = {
       width: this.width,
       height: this.height,
       obstacles: this.obstacles.map((o) => ({ ...o })),
@@ -172,5 +250,12 @@ export class Grid {
         hp: b.hp,
       })),
     };
+    if (this.tacticalTiles.length > 0) {
+      snapshot.tacticalTiles = this.tacticalTiles.map((t) => ({ ...t }));
+    }
+    if (this.boardEntities.length > 0) {
+      snapshot.boardEntities = this.boardEntities.map((e) => ({ ...e }));
+    }
+    return snapshot;
   }
 }

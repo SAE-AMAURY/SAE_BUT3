@@ -76,13 +76,40 @@
           "description": { "type": "string", "example": "Fonce vers un ennemi proche et inflige des dégâts renforcés." }
         }
       },
+      "SpellDefinition": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "example": "lob_shot" },
+          "name": { "type": "string", "example": "Tir en Cloche" },
+          "className": { "type": "string", "example": "Sniper" },
+          "role": { "type": "string", "example": "distance" },
+          "icon": { "type": "string", "example": "spell_lob_shot" },
+          "apCost": { "type": "integer", "example": 3 },
+          "mpCost": { "type": "integer", "example": 0 },
+          "minRange": { "type": "integer", "example": 3 },
+          "maxRange": { "type": "integer", "example": 6 },
+          "cooldownTurns": { "type": "integer", "example": 2 },
+          "targeting": { "type": "string", "example": "enemy_or_cell" },
+          "lineOnly": { "type": "boolean", "example": false },
+          "requiresLoS": { "type": "boolean", "example": false },
+          "aoe": {
+            "type": "object",
+            "properties": {
+              "shape": { "type": "string", "example": "none" },
+              "radius": { "type": "integer", "example": 0 }
+            }
+          },
+          "effects": { "type": "array", "items": { "type": "object" } }
+        }
+      },
       "ClassStats": {
         "type": "object",
         "properties": {
-          "health": { "type": "integer", "example": 100 },
+          "health": { "type": "integer", "example": 130 },
           "range": { "type": "integer", "example": 1 },
-          "damage": { "type": "integer", "example": 25 },
-          "action_points": { "type": "integer", "example": 3 }
+          "damage": { "type": "integer", "example": 18 },
+          "action_points": { "type": "integer", "example": 6 },
+          "movement_points": { "type": "integer", "example": 4 }
         }
       },
       "GameClass": {
@@ -90,12 +117,19 @@
         "properties": {
           "class_id": { "type": "integer", "example": 1 },
           "name": { "type": "string", "example": "Guerrier" },
+          "role": { "type": "string", "example": "Bruiser corps-à-corps" },
+          "icon": { "type": "string", "example": "class_warrior" },
           "description": { "type": "string", "example": "Combattant polyvalent spécialisé dans le corps à corps et les assauts rapides." },
-          "base_health": { "type": "integer", "example": 100 },
+          "base_health": { "type": "integer", "example": 130 },
           "base_range": { "type": "integer", "example": 1 },
-          "base_damage": { "type": "integer", "example": 25 },
-          "base_action_points": { "type": "integer", "example": 3 },
+          "base_damage": { "type": "integer", "example": 18 },
+          "base_action_points": { "type": "integer", "example": 6 },
+          "base_movement_points": { "type": "integer", "example": 4 },
           "stats": { "$ref": "#/components/schemas/ClassStats" },
+          "spells": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/SpellDefinition" }
+          },
           "available_functions": {
             "type": "array",
             "items": { "$ref": "#/components/schemas/ClassFunction" }
