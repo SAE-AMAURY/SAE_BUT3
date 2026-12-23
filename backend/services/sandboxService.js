@@ -1,6 +1,10 @@
 import { PassThrough } from 'node:stream';
 import Docker from 'dockerode';
-import { loadSandboxConfig } from './sandboxConfig.js';
+import {
+  SANDBOX_CONTAINER_LABEL,
+  SANDBOX_V2_PROFILE,
+  loadSandboxConfig,
+} from './sandboxConfig.js';
 
 /**
  * Erreur typée remontée lors d'un échec ou dépassement de quota dans la sandbox Docker.
@@ -24,6 +28,9 @@ export function buildContainerOptions(config) {
   return {
     Image: config.image,
     User: '1000:1000',
+    Labels: {
+      [SANDBOX_CONTAINER_LABEL]: 'true',
+    },
     NetworkDisabled: true,
     AttachStdin: true,
     AttachStdout: true,
@@ -137,6 +144,8 @@ export function createSandboxService({
 } = {}) {
   const baseConfig = config || loadSandboxConfig(env);
   let dockerClient = docker;
+  let activeCount = 0;
+  const waitQueue = [];
 
   function getDockerClient() {
     if (!dockerClient) {
@@ -145,182 +154,261 @@ export function createSandboxService({
     return dockerClient;
   }
 
-  return {
-    config: baseConfig,
+  function acquireSlot() {
+    if (activeCount < baseConfig.maxConcurrency) {
+      activeCount += 1;
+      return Promise.resolve();
+    }
+    if (waitQueue.length >= baseConfig.maxQueueSize) {
+      return Promise.reject(
+        new SandboxError(
+          503,
+          'SANDBOX_QUEUE_FULL',
+          'La file d’exécution de la sandbox est saturée. Veuillez réessayer.'
+        )
+      );
+    }
+    return new Promise((resolve) => {
+      waitQueue.push(resolve);
+    });
+  }
 
-    async runMatchInSandbox(matchPayload, overrides = {}) {
-      validateMatchPayload(matchPayload);
+  function releaseSlot() {
+    const next = waitQueue.shift();
+    if (next) {
+      next();
+    } else {
+      activeCount = Math.max(0, activeCount - 1);
+    }
+  }
 
-      const effectiveConfig = {
-        ...baseConfig,
-        ...(overrides.timeoutMs !== undefined
-          ? { timeoutMs: Number(overrides.timeoutMs) }
-          : {}),
-      };
+  async function executeInContainer(matchPayload, overrides = {}) {
+    const isV2 = String(matchPayload?.engineVersion ?? '').startsWith('2.');
+    const effectiveConfig = {
+      ...baseConfig,
+      timeoutMs: isV2
+        ? Math.max(baseConfig.timeoutMs, SANDBOX_V2_PROFILE.timeoutMs)
+        : baseConfig.timeoutMs,
+      maxOutputBytes: isV2
+        ? Math.max(baseConfig.maxOutputBytes, SANDBOX_V2_PROFILE.maxOutputBytes)
+        : baseConfig.maxOutputBytes,
+      ...(overrides.timeoutMs !== undefined
+        ? { timeoutMs: Number(overrides.timeoutMs) }
+        : {}),
+      ...(overrides.maxOutputBytes !== undefined
+        ? { maxOutputBytes: Number(overrides.maxOutputBytes) }
+        : {}),
+    };
 
-      const client = getDockerClient();
-      let container = null;
-      let stream = null;
-      let timer = null;
-      let timedOut = false;
-      let outputExceeded = false;
+    const client = getDockerClient();
+    let container = null;
+    let stream = null;
+    let timer = null;
+    let timedOut = false;
+    let outputExceeded = false;
 
-      const stdoutStream = new PassThrough();
-      const stderrStream = new PassThrough();
-      const stdoutChunks = [];
-      const stderrChunks = [];
-      let totalOutputBytes = 0;
+    const stdoutStream = new PassThrough();
+    const stderrStream = new PassThrough();
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let totalOutputBytes = 0;
 
-      const forceKillContainer = () => {
-        if (container) {
-          container.kill({ signal: 'SIGKILL' }).catch(() => {});
+    const forceKillContainer = () => {
+      if (container) {
+        container.kill({ signal: 'SIGKILL' }).catch(() => {});
+      }
+      if (stream && !stream.destroyed) {
+        stream.destroy();
+      }
+    };
+
+    const onOutputChunk = (targetList) => (chunk) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalOutputBytes += buf.length;
+      if (totalOutputBytes > effectiveConfig.maxOutputBytes) {
+        if (!outputExceeded) {
+          outputExceeded = true;
+          forceKillContainer();
         }
-        if (stream && !stream.destroyed) {
-          stream.destroy();
-        }
-      };
+        return;
+      }
+      targetList.push(buf);
+    };
 
-      const onOutputChunk = (targetList) => (chunk) => {
-        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        totalOutputBytes += buf.length;
-        if (totalOutputBytes > effectiveConfig.maxOutputBytes) {
-          if (!outputExceeded) {
-            outputExceeded = true;
-            forceKillContainer();
-          }
-          return;
-        }
-        targetList.push(buf);
-      };
+    stdoutStream.on('data', onOutputChunk(stdoutChunks));
+    stderrStream.on('data', onOutputChunk(stderrChunks));
 
-      stdoutStream.on('data', onOutputChunk(stdoutChunks));
-      stderrStream.on('data', onOutputChunk(stderrChunks));
-
+    try {
       try {
+        container = await client.createContainer(
+          buildContainerOptions(effectiveConfig)
+        );
+      } catch (error) {
+        throw new SandboxError(
+          503,
+          'SANDBOX_UNAVAILABLE',
+          'Impossible de créer le conteneur sandbox Docker.',
+          error.message
+        );
+      }
+
+      stream = await container.attach({
+        stream: true,
+        stdin: true,
+        stdout: true,
+        stderr: true,
+        hijack: true,
+      });
+      stream.on('error', () => {});
+
+      client.modem.demuxStream(stream, stdoutStream, stderrStream);
+
+      const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          forceKillContainer();
+          reject(
+            new SandboxError(
+              504,
+              'SANDBOX_TIMEOUT',
+              'La simulation dans la sandbox a dépassé le délai maximal autorisé.'
+            )
+          );
+        }, effectiveConfig.timeoutMs);
+      });
+
+      await container.start();
+
+      const serializedInput = JSON.stringify(matchPayload);
+      stream.write(serializedInput);
+      stream.end();
+
+      const waitResult = await Promise.race([container.wait(), timeoutPromise]);
+
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+
+      await waitForStreamEnd(stream);
+
+      if (timedOut) {
+        throw new SandboxError(
+          504,
+          'SANDBOX_TIMEOUT',
+          'La simulation dans la sandbox a dépassé le délai maximal autorisé.'
+        );
+      }
+
+      if (outputExceeded) {
+        throw new SandboxError(
+          422,
+          'SANDBOX_OUTPUT_LIMIT_EXCEEDED',
+          'La sortie de la simulation dépasse la limite autorisée.'
+        );
+      }
+
+      const exitCode = waitResult?.StatusCode ?? 1;
+      const stderrText = Buffer.concat(stderrChunks).toString('utf8').trim();
+
+      if (exitCode !== 0) {
+        let oomKilled = false;
         try {
-          container = await client.createContainer(
-            buildContainerOptions(effectiveConfig)
-          );
-        } catch (error) {
-          throw new SandboxError(
-            503,
-            'SANDBOX_UNAVAILABLE',
-            'Impossible de créer le conteneur sandbox Docker.',
-            error.message
-          );
+          const inspectData = await container.inspect();
+          oomKilled = Boolean(inspectData?.State?.OOMKilled);
+        } catch {
+          oomKilled = false;
         }
 
-        stream = await container.attach({
-          stream: true,
-          stdin: true,
-          stdout: true,
-          stderr: true,
-          hijack: true,
-        });
-        stream.on('error', () => {});
-
-        client.modem.demuxStream(stream, stdoutStream, stderrStream);
-
-        const timeoutPromise = new Promise((_, reject) => {
-          timer = setTimeout(() => {
-            timedOut = true;
-            forceKillContainer();
-            reject(
-              new SandboxError(
-                504,
-                'SANDBOX_TIMEOUT',
-                'La simulation dans la sandbox a dépassé le délai maximal autorisé.'
-              )
-            );
-          }, effectiveConfig.timeoutMs);
-        });
-
-        await container.start();
-
-        const serializedInput = JSON.stringify(matchPayload);
-        stream.write(serializedInput);
-        stream.end();
-
-        const waitResult = await Promise.race([
-          container.wait(),
-          timeoutPromise,
-        ]);
-
-        if (timer) {
-          clearTimeout(timer);
-          timer = null;
-        }
-
-        await waitForStreamEnd(stream);
-
-        if (timedOut) {
-          throw new SandboxError(
-            504,
-            'SANDBOX_TIMEOUT',
-            'La simulation dans la sandbox a dépassé le délai maximal autorisé.'
-          );
-        }
-
-        if (outputExceeded) {
+        if (oomKilled) {
           throw new SandboxError(
             422,
-            'SANDBOX_OUTPUT_LIMIT_EXCEEDED',
-            'La sortie de la simulation dépasse la limite autorisée.'
+            'SANDBOX_MEMORY_LIMIT_EXCEEDED',
+            'La simulation a dépassé la limite mémoire allouée.'
           );
         }
 
-        const exitCode = waitResult?.StatusCode ?? 1;
-        const stderrText = Buffer.concat(stderrChunks).toString('utf8').trim();
-
-        if (exitCode !== 0) {
-          let oomKilled = false;
-          try {
-            const inspectData = await container.inspect();
-            oomKilled = Boolean(inspectData?.State?.OOMKilled);
-          } catch {
-            oomKilled = false;
-          }
-
-          if (oomKilled) {
-            throw new SandboxError(
-              422,
-              'SANDBOX_MEMORY_LIMIT_EXCEEDED',
-              'La simulation a dépassé la limite mémoire allouée.'
-            );
-          }
-
-          throw new SandboxError(
-            502,
-            'SANDBOX_EXECUTION_FAILED',
-            "L'exécution du match dans la sandbox a échoué.",
-            stderrText || `Exit code ${exitCode}`
-          );
-        }
-
-        const stdoutText = Buffer.concat(stdoutChunks).toString('utf8');
-        return parseJudgeOutput(stdoutText);
-      } catch (error) {
-        if (error instanceof SandboxError) {
-          throw error;
-        }
         throw new SandboxError(
           502,
           'SANDBOX_EXECUTION_FAILED',
-          "Erreur lors de l'exécution dans la sandbox Docker.",
-          error?.message || null
+          "L'exécution du match dans la sandbox a échoué.",
+          stderrText || `Exit code ${exitCode}`
         );
+      }
+
+      const stdoutText = Buffer.concat(stdoutChunks).toString('utf8');
+      return parseJudgeOutput(stdoutText);
+    } catch (error) {
+      if (error instanceof SandboxError) {
+        throw error;
+      }
+      throw new SandboxError(
+        502,
+        'SANDBOX_EXECUTION_FAILED',
+        "Erreur lors de l'exécution dans la sandbox Docker.",
+        error?.message || null
+      );
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
+      stdoutStream.destroy();
+      stderrStream.destroy();
+      if (stream && !stream.destroyed) {
+        stream.destroy();
+      }
+      if (container) {
+        await container.remove({ force: true }).catch(() => {});
+      }
+    }
+  }
+
+  return {
+    config: baseConfig,
+
+    getQueueStats() {
+      return {
+        active: activeCount,
+        queued: waitQueue.length,
+        maxConcurrency: baseConfig.maxConcurrency,
+        maxQueueSize: baseConfig.maxQueueSize,
+      };
+    },
+
+    async reapOrphanContainers() {
+      const client = getDockerClient();
+      if (typeof client.listContainers !== 'function') {
+        return { scanned: 0, removed: 0, failed: 0 };
+      }
+      const containers = await client.listContainers({
+        all: true,
+        filters: { label: [`${SANDBOX_CONTAINER_LABEL}=true`] },
+      });
+      let removed = 0;
+      let failed = 0;
+      for (const info of Array.isArray(containers) ? containers : []) {
+        try {
+          const orphan = client.getContainer(info.Id);
+          await orphan.remove({ force: true });
+          removed += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+      return {
+        scanned: Array.isArray(containers) ? containers.length : 0,
+        removed,
+        failed,
+      };
+    },
+
+    async runMatchInSandbox(matchPayload, overrides = {}) {
+      validateMatchPayload(matchPayload);
+      await acquireSlot();
+      try {
+        return await executeInContainer(matchPayload, overrides);
       } finally {
-        if (timer) {
-          clearTimeout(timer);
-        }
-        stdoutStream.destroy();
-        stderrStream.destroy();
-        if (stream && !stream.destroyed) {
-          stream.destroy();
-        }
-        if (container) {
-          await container.remove({ force: true }).catch(() => {});
-        }
+        releaseSlot();
       }
     },
   };

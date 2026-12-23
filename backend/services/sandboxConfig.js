@@ -4,6 +4,13 @@ export const DEFAULT_SANDBOX_MEMORY_LIMIT = '128m';
 export const DEFAULT_SANDBOX_CPU_CORES = 0.5;
 export const DEFAULT_SANDBOX_PIDS_LIMIT = 64;
 export const DEFAULT_SANDBOX_MAX_OUTPUT_BYTES = 1048576;
+export const DEFAULT_SANDBOX_MAX_CONCURRENCY = 4;
+export const DEFAULT_SANDBOX_MAX_QUEUE_SIZE = 32;
+export const SANDBOX_CONTAINER_LABEL = 'codearena.sandbox';
+export const SANDBOX_V2_PROFILE = Object.freeze({
+  timeoutMs: 8000,
+  maxOutputBytes: 4 * 1024 * 1024,
+});
 
 const MIN_CONTAINER_MEMORY_BYTES = 6 * 1024 * 1024;
 const MAX_MEMORY_BYTES = 1024 * 1024 * 1024;
@@ -149,6 +156,22 @@ export function loadSandboxConfig(env = process.env) {
     'SANDBOX_MAX_OUTPUT_BYTES'
   );
 
+  const maxConcurrency = parsePositiveInt(
+    env?.SANDBOX_MAX_CONCURRENCY,
+    DEFAULT_SANDBOX_MAX_CONCURRENCY,
+    1,
+    32,
+    'SANDBOX_MAX_CONCURRENCY'
+  );
+
+  const maxQueueSize = parsePositiveInt(
+    env?.SANDBOX_MAX_QUEUE_SIZE,
+    DEFAULT_SANDBOX_MAX_QUEUE_SIZE,
+    0,
+    500,
+    'SANDBOX_MAX_QUEUE_SIZE'
+  );
+
   return {
     image: rawImage.trim(),
     timeoutMs,
@@ -157,5 +180,7 @@ export function loadSandboxConfig(env = process.env) {
     nanoCpus: Math.round(cpuCores * 1_000_000_000),
     pidsLimit,
     maxOutputBytes,
+    maxConcurrency,
+    maxQueueSize,
   };
 }

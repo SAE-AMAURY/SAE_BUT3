@@ -9,6 +9,7 @@ import {
   normalizeMatchMode,
 } from '../services/matchModes.js';
 import { analyzeMatchRounds } from '../services/gameReviewService.js';
+import { createDeleteAccountHandler } from './auth.js';
 
 const DEFAULT_HISTORY_PAGE = 1;
 const DEFAULT_HISTORY_LIMIT = 20;
@@ -481,5 +482,6 @@ router.get(
   createGetMatchReviewHandler()
 );
 router.get('/missions/me', authenticateToken, createGetMyMissionsHandler());
+router.delete('/account', authenticateToken, createDeleteAccountHandler());
 
 export default router;

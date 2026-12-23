@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { isTokenRevoked } from '../services/authSessionService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -62,6 +63,9 @@ export function authenticateToken(req, res, next) {
         .status(403)
         .json({ error: 'Accès interdit : Token invalide ou expiré' });
     }
+    if (isTokenRevoked(decoded)) {
+      return res.status(403).json({ error: 'Accès interdit : Token révoqué' });
+    }
     req.user = decoded;
     next();
   });
@@ -80,7 +84,7 @@ export function optionalAuthenticateToken(req, res, next) {
   }
 
   jwt.verify(token, JWT_SECRET, (err, decoded) => {
-    req.user = err ? null : decoded;
+    req.user = err || isTokenRevoked(decoded) ? null : decoded;
     return next();
   });
 }
