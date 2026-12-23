@@ -443,6 +443,8 @@ class TestV2EnginePaPmAndGrids(unittest.TestCase):
         self.assertEqual(combat.round_number, 2)
         self.assertEqual(bot1['ap'], 6)
         self.assertEqual(bot1['mp'], 4)
+        self.assertEqual(bot2['ap'], 6)
+        self.assertEqual(bot2['mp'], 3)
 
     def test_run_match_v2_exposes_mp_and_engine_version(self):
         from judge import run_match

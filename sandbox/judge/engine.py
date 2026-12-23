@@ -1230,6 +1230,8 @@ class CombatLoop:
                 return False
             if self.is_v2:
                 self._tick_board_entities()
+                self.bot2['ap'] = self.bot2['maxAp']
+                self.bot2['mp'] = self.bot2['maxMp']
             else:
                 self.bot1['ap'] = self.bot1['maxAp']
                 self.bot2['ap'] = self.bot2['maxAp']

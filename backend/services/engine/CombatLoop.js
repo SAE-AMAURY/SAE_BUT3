@@ -907,6 +907,8 @@ export class CombatLoop {
       }
       if (this.isV2) {
         this._tickBoardEntities();
+        this.bot2.ap = this.bot2.maxAp;
+        this.bot2.mp = this.bot2.maxMp;
       } else {
         this.bot1.ap = this.bot1.maxAp;
         this.bot2.ap = this.bot2.maxAp;
