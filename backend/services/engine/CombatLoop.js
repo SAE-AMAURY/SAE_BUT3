@@ -99,11 +99,9 @@ function cloneStatus(status) {
 }
 
 function unitStep(from, to) {
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
   return {
-    dx: dx === 0 ? 0 : dx > 0 ? 1 : -1,
-    dy: dy === 0 ? 0 : dy > 0 ? 1 : -1,
+    dx: Math.sign(to.x - from.x) || 0,
+    dy: Math.sign(to.y - from.y) || 0,
   };
 }
 
@@ -544,7 +542,7 @@ export class CombatLoop {
     let finalDmg = dmg;
     const shield = this.getStatus(target, 'SHIELD');
     if (shield || target.shieldActive) {
-      const baseRatio = shield ? shield.ratio ?? 0.5 : 0.5;
+      const baseRatio = shield?.ratio ?? 0.5;
       const effectiveRatio = Math.max(0, baseRatio * (1 - shieldPenetration));
       finalDmg = Math.floor(dmg * (1 - effectiveRatio));
       shieldAbsorbed = dmg - finalDmg;
@@ -1139,13 +1137,12 @@ export class CombatLoop {
           this.grid.getDistance(bot.position, opponent.position) === 1 &&
           this.grid.hasLineOfSight(bot.position, opponent.position)
         ) {
+          const opts = { events };
           const applied = this._applyDirectDamage(
             bot,
             opponent,
             effect.amount,
-            {
-              events,
-            }
+            opts
           );
           totalDamage += applied.damage;
           totalAbsorbed += applied.shieldAbsorbed;
@@ -1370,13 +1367,15 @@ export class CombatLoop {
     }
 
     if (this.isV2 && CLASS_SKILLS[actionType]) {
-      const aliasSpell =
-        actionType === 'CHARGE'
-          ? 'charge'
-          : actionType === 'SHIELD'
-            ? 'shield'
-            : 'piercing_snipe';
-      return this._executeCastV2(bot, { ...action, spellId: aliasSpell });
+      const aliasMap = {
+        CHARGE: 'charge',
+        SHIELD: 'shield',
+        SNIPE: 'piercing_snipe',
+      };
+      return this._executeCastV2(bot, {
+        ...action,
+        spellId: aliasMap[actionType],
+      });
     }
 
     const requiredClass = CLASS_SKILLS[actionType];
