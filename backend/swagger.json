@@ -1010,6 +1010,60 @@
         "responses": { "200": { "description": "Arbre de compétences et maîtrise" } }
       }
     },
+    "/api/anticheat/polymorphism/{matchId}": {
+      "get": {
+        "summary": "Récupérer la table d'alias polymorphes d'un match Ranked haut ELO",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "matchId", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": { "description": "Configuration polymorphe et alias" },
+          "403": { "description": "Accès interdit" },
+          "404": { "description": "Match introuvable" }
+        }
+      }
+    },
+    "/api/anticheat/telemetry": {
+      "post": {
+        "summary": "Soumettre la télémétrie d'édition agrégée d'une manche Ranked",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Score de suspicion calculé (zéro auto-ban)" },
+          "400": { "description": "Données invalides" }
+        }
+      }
+    },
+    "/api/anticheat/plagiarism/scan": {
+      "post": {
+        "summary": "Calculer l'empreinte AST normalisée et détecter les clones inter-joueurs",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Résultat de l'analyse anti-plagiat" },
+          "400": { "description": "Code manquant ou invalide" }
+        }
+      }
+    },
+    "/api/anticheat/reviews": {
+      "get": {
+        "summary": "Lister la file de revue de modération anti-triche",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Liste des revues" } }
+      }
+    },
+    "/api/anticheat/reviews/{id}": {
+      "patch": {
+        "summary": "Mettre à jour le statut d'une entrée de la file de revue modération",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": { "description": "Revue mise à jour" },
+          "404": { "description": "Revue introuvable" }
+        }
+      }
+    },
     "/auth/refresh": {
       "post": {
         "summary": "Renouveler la session via rotation du refresh token",

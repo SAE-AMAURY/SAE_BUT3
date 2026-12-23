@@ -290,6 +290,15 @@ export function normalizeSimulationPayload(rawBody) {
     !Array.isArray(rawModifiers)
       ? rawModifiers
       : null;
+  const rawApiPolymorphism =
+    rawBody.apiPolymorphism ?? opts.apiPolymorphism ?? null;
+  const apiPolymorphism =
+    rawApiPolymorphism &&
+    typeof rawApiPolymorphism === 'object' &&
+    !Array.isArray(rawApiPolymorphism) &&
+    rawApiPolymorphism.enabled === true
+      ? rawApiPolymorphism
+      : null;
 
   return {
     bot1: extractBotConfig(bot1Input, 'bot1', 'Bot 1'),
@@ -300,6 +309,7 @@ export function normalizeSimulationPayload(rawBody) {
     ...(engineVersion ? { engineVersion } : {}),
     ...(mapSeed !== null ? { mapSeed } : {}),
     ...(modifiers ? { modifiers } : {}),
+    ...(apiPolymorphism ? { apiPolymorphism } : {}),
   };
 }
 
@@ -708,6 +718,9 @@ export function createSimulationService({
           ? { mapSeed: normalized.mapSeed }
           : {}),
         ...(normalized.modifiers ? { modifiers: normalized.modifiers } : {}),
+        ...(normalized.apiPolymorphism
+          ? { apiPolymorphism: normalized.apiPolymorphism }
+          : {}),
       };
 
       if (typeof sandboxRunner === 'function') {

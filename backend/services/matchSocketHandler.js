@@ -58,6 +58,10 @@ export function buildMatchStateSnapshot(session, playerId) {
     snapshot.yourLoadout = Array.isArray(yourLoadout) ? [...yourLoadout] : [];
   }
 
+  if (session?.apiPolymorphism?.enabled === true) {
+    snapshot.apiPolymorphism = session.apiPolymorphism;
+  }
+
   return snapshot;
 }
 

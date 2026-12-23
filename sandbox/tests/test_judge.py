@@ -777,5 +777,92 @@ def on_tick(game):
         self.assertTrue(meta['modifiers']['turbo'])
 
 
+class TestV2AntiCheatS6(unittest.TestCase):
+    """Tests Anti-triche S6 (#181, #185) : polymorphisme API et empreinte AST."""
+
+    def test_polymorphic_api_determinism_and_strict_enforcement(self):
+        from judge import generate_polymorphic_api, run_match
+
+        spec_a = generate_polymorphic_api(4242, '2.0.0', strict=True)
+        spec_b = generate_polymorphic_api(4242, '2.0.0', strict=True)
+        spec_other = generate_polymorphic_api(4243, '2.0.0', strict=True)
+        self.assertEqual(spec_a['aliases'], spec_b['aliases'])
+        self.assertNotEqual(spec_a['aliases'], spec_other['aliases'])
+        self.assertEqual(len(set(spec_a['aliases'].values())), len(spec_a['aliases']))
+
+        wait_alias = spec_a['aliases']['wait']
+        move_alias = spec_a['aliases']['move']
+        enemy_alias = spec_a['aliases']['nearest_enemy']
+
+        code_poly = (
+            f"def on_tick(game):\n"
+            f"    e = game.{enemy_alias}()\n"
+            f"    if e is None:\n"
+            f"        return game.{wait_alias}()\n"
+            f"    return game.{move_alias}('RIGHT')\n"
+        )
+        code_legacy = "def on_tick(game):\n    return game.wait()\n"
+
+        res = run_match(
+            {
+                'engineVersion': '2.0.0',
+                'mapSeed': 4242,
+                'maxRounds': 1,
+                'gridOptions': {'width': 14, 'height': 10, 'obstacles': []},
+                'bot1': {'id': 'bot1', 'name': 'Poly', 'class': 'Guerrier'},
+                'bot2': {'id': 'bot2', 'name': 'Legacy', 'class': 'Tank'},
+                'code1': code_poly,
+                'code2': code_legacy,
+                'apiPolymorphism': {'enabled': True, 'seed': 4242, 'engineVersion': '2.0.0', 'strict': True},
+                'suddenDeath': False,
+            }
+        )
+        turns = res['log']['rounds'][0]['turns']
+        p1_turn = next(t for t in turns if t['botId'] == 'bot1')
+        p2_turn = next(t for t in turns if t['botId'] == 'bot2')
+        self.assertTrue(p1_turn['result']['success'])
+        self.assertNotIn('botError', p1_turn['result'])
+        self.assertIn('botError', p2_turn['result'])
+        self.assertIn('désactivée en mode polymorphe', p2_turn['result']['botError'])
+
+    def test_ast_fingerprint_detects_renamed_clones(self):
+        from judge import compute_ast_fingerprint, compute_ast_similarity
+
+        code_a = """
+def helper(target):
+    dist = 1
+    return dist
+
+def on_tick(game):
+    enemy = game.nearest_enemy()
+    if enemy is not None and game.distance_to(enemy) <= 2:
+        return game.attack(enemy)
+    return game.move_towards(enemy)
+"""
+        code_b = """
+def calc_range(foe):
+    d = 99
+    return d
+
+def on_tick(bot):
+    rival = bot.nearest_enemy()
+    if rival is not None and bot.distance_to(rival) <= 5:
+        return bot.attack(rival)
+    return bot.move_towards(rival)
+"""
+        code_c = """
+def on_tick(game):
+    return game.shield()
+"""
+        fp_a = compute_ast_fingerprint(code_a)
+        fp_b = compute_ast_fingerprint(code_b)
+        fp_c = compute_ast_fingerprint(code_c)
+
+        self.assertEqual(fp_a['ast_hash'], fp_b['ast_hash'])
+        self.assertTrue(compute_ast_similarity(fp_a, fp_b)['exact_match'])
+        self.assertEqual(compute_ast_similarity(fp_a, fp_b)['similarity'], 1.0)
+        self.assertLess(compute_ast_similarity(fp_a, fp_c)['similarity'], 0.5)
+
+
 if __name__ == '__main__':
     unittest.main()
