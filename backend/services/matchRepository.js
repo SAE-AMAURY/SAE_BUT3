@@ -8,11 +8,27 @@ export const MATCH_STATUSES = Object.freeze([
   'CANCELLED',
 ]);
 
+export const DEFAULT_ENGINE_VERSION = '1.0.0';
+const SEMVER_REGEX = /^\d+\.\d+\.\d+$/;
+
+export function normalizeEngineVersion(
+  value,
+  fallback = DEFAULT_ENGINE_VERSION
+) {
+  if (value === undefined || value === null || value === '') {
+    return fallback;
+  }
+  if (typeof value !== 'string' || !SEMVER_REGEX.test(value.trim())) {
+    throw new Error(`engineVersion invalide (SemVer attendu) : ${value}`);
+  }
+  return value.trim();
+}
+
 const MATCH_COLUMNS = `
   match_id, player_1_id, player_2_id, score_p1, score_p2,
   status, current_round, winner_id, p1_class_id, p2_class_id,
   p1_elo_before, p2_elo_before, p1_elo_delta, p2_elo_delta,
-  map_config, match_date, finished_at
+  map_config, engine_version, match_date, finished_at
 `.trim();
 
 const ROUND_COLUMNS = `
@@ -64,6 +80,7 @@ export function createMatchRepository(db = pool) {
       p2EloBefore = null,
       status = 'CODING',
       mapConfig = {},
+      engineVersion = DEFAULT_ENGINE_VERSION,
     }) {
       const p1 = assertPositiveInt(player1Id, 'player1Id');
       const p2 = assertPositiveInt(player2Id, 'player2Id');
@@ -74,13 +91,15 @@ export function createMatchRepository(db = pool) {
       const safeStatus = assertValidStatus(status);
       const safeP1Class = assertOptionalPositiveInt(p1ClassId, 'p1ClassId');
       const safeP2Class = assertOptionalPositiveInt(p2ClassId, 'p2ClassId');
+      const safeEngineVersion = normalizeEngineVersion(engineVersion);
 
       const result = await db.query(
         `INSERT INTO match (
            player_1_id, player_2_id, p1_class_id, p2_class_id,
-           status, current_round, p1_elo_before, p2_elo_before, map_config
+           status, current_round, p1_elo_before, p2_elo_before,
+           map_config, engine_version
          )
-         VALUES ($1, $2, $3, $4, $5, 1, $6, $7, $8::jsonb)
+         VALUES ($1, $2, $3, $4, $5, 1, $6, $7, $8::jsonb, $9)
          RETURNING ${MATCH_COLUMNS}`,
         [
           p1,
@@ -91,6 +110,7 @@ export function createMatchRepository(db = pool) {
           p1EloBefore,
           p2EloBefore,
           JSON.stringify(mapConfig ?? {}),
+          safeEngineVersion,
         ]
       );
 

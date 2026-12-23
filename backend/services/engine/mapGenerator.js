@@ -1,9 +1,29 @@
+import { hashSeed, createSeededRng } from './prng.js';
+
+export { createSeededRng };
+
 /**
- * Générateur de cartes et d'obstacles symétriques pour CodeArena (Issue #99).
+ * Générateur de cartes et d'obstacles symétriques pour CodeArena (Issue #99 / #146).
  * Garantit symétrie, spawns dégagés et connectivité BFS entre les deux bots.
  */
 
 export const DEFAULT_MAP_DIMENSIONS = Object.freeze({ width: 10, height: 6 });
+
+export const V2_MAP_LIMITS = Object.freeze({
+  minWidth: 14,
+  maxWidth: 16,
+  minHeight: 10,
+  maxHeight: 12,
+  defaultWidth: 14,
+  defaultHeight: 10,
+});
+
+export const V2_MAP_TEMPLATES = Object.freeze({
+  open_arena: Object.freeze({ ratioPct: 10 }),
+  corridors: Object.freeze({ ratioPct: 19 }),
+  central_pillars: Object.freeze({ ratioPct: 15 }),
+  diagonals: Object.freeze({ ratioPct: 16 }),
+});
 const VALID_SYMMETRIES = new Set(['central', 'horizontal']);
 const ORTHOGONAL_DIRS = Object.freeze([
   { dx: 1, dy: 0 },
@@ -270,32 +290,6 @@ export const MAP_PRESETS = Object.freeze({
   },
 });
 
-function hashSeed(seed) {
-  if (typeof seed === 'number' && Number.isFinite(seed)) {
-    return seed >>> 0;
-  }
-  const str = String(seed ?? 'codearena');
-  let h = 2166136261;
-  for (let i = 0; i < str.length; i += 1) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
-
-/**
- * PRNG déterministe Mulberry32 pur (sans dépendance externe).
- */
-export function createSeededRng(seed) {
-  let state = hashSeed(seed);
-  return () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 function buildProtectedSpawnSet(width, height, symmetry) {
   const { spawn1, spawn2 } = getDefaultSpawns(width, height);
   const protectedPoints = [
@@ -433,5 +427,187 @@ export function generateSymmetricMap({
     preset: null,
     seed,
     spawns,
+  };
+}
+
+/**
+ * Retourne les positions de spawn par défaut des cartes v2.0 (coins opposés).
+ */
+export function getV2DefaultSpawns(
+  width = V2_MAP_LIMITS.defaultWidth,
+  height = V2_MAP_LIMITS.defaultHeight
+) {
+  if (
+    !Number.isInteger(width) ||
+    !Number.isInteger(height) ||
+    width < V2_MAP_LIMITS.minWidth ||
+    width > V2_MAP_LIMITS.maxWidth ||
+    height < V2_MAP_LIMITS.minHeight ||
+    height > V2_MAP_LIMITS.maxHeight
+  ) {
+    throw new Error(
+      `Dimensions de carte v2 invalides (attendu ${V2_MAP_LIMITS.minWidth}-${V2_MAP_LIMITS.maxWidth} x ${V2_MAP_LIMITS.minHeight}-${V2_MAP_LIMITS.maxHeight}).`
+    );
+  }
+
+  return {
+    p1: { x: 0, y: 0 },
+    p2: { x: width - 1, y: height - 1 },
+  };
+}
+
+function buildV2ProtectedSet(spawns, width, height) {
+  const protectedKeys = new Set();
+  for (const spawn of [spawns.p1, spawns.p2]) {
+    protectedKeys.add(pointKey(spawn));
+    for (const dir of ORTHOGONAL_DIRS) {
+      const neighbor = { x: spawn.x + dir.dx, y: spawn.y + dir.dy };
+      if (isWithinGrid(neighbor, width, height)) {
+        protectedKeys.add(pointKey(neighbor));
+      }
+    }
+  }
+  return protectedKeys;
+}
+
+function isPreferredV2Cell(point, width, height, template) {
+  const { x, y } = point;
+  const cx = (width - 1) / 2;
+  const cy = (height - 1) / 2;
+
+  if (template === 'open_arena') {
+    return (
+      Math.abs(x - cx) >= 1.5 &&
+      Math.abs(y - cy) >= 1.5 &&
+      (x + y) % 2 === 0
+    );
+  }
+  if (template === 'corridors') {
+    return y % 2 === 1 && x >= 2 && x <= width - 3;
+  }
+  if (template === 'central_pillars') {
+    return (
+      Math.abs(x - cx) <= 4 &&
+      Math.abs(y - cy) <= 3 &&
+      x % 2 === 1 &&
+      y % 2 === 1
+    );
+  }
+  if (template === 'diagonals') {
+    const mainDiag = Math.abs(x * height - y * width) <= width;
+    const antiDiag =
+      Math.abs(x * height - (height - 1 - y) * width) <= width;
+    return mainDiag || antiDiag;
+  }
+  return false;
+}
+
+function shuffleWithRng(items, rng) {
+  for (let i = items.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    [items[i], items[j]] = [items[j], items[i]];
+  }
+}
+
+/**
+ * Génère une carte symétrique v2.0 (14x10 à 16x12) déterministe via PRNG Mulberry32.
+ * Parité bit-à-bit avec sandbox/judge/map_generator.py (Issue #146).
+ */
+export function generateV2Map({
+  width = V2_MAP_LIMITS.defaultWidth,
+  height = V2_MAP_LIMITS.defaultHeight,
+  template = 'central_pillars',
+  mapSeed = 1,
+} = {}) {
+  const spawns = getV2DefaultSpawns(width, height);
+  const templateCfg = V2_MAP_TEMPLATES[template];
+  if (!templateCfg) {
+    throw new Error(`Gabarit de carte v2 inconnu : ${template}`);
+  }
+
+  const numericSeed = hashSeed(mapSeed);
+  const rng = createSeededRng(numericSeed);
+  const targetCount = Math.floor((width * height * templateCfg.ratioPct) / 100);
+  const protectedKeys = buildV2ProtectedSet(spawns, width, height);
+
+  const seen = new Set();
+  const preferredPairs = [];
+  const fallbackPairs = [];
+
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const p = { x, y };
+      const k1 = pointKey(p);
+      if (seen.has(k1)) {
+        continue;
+      }
+
+      const sym = getSymmetricPoint(p, width, height, 'central');
+      const k2 = pointKey(sym);
+      seen.add(k1);
+      seen.add(k2);
+
+      if (protectedKeys.has(k1) || protectedKeys.has(k2)) {
+        continue;
+      }
+
+      const pair = k1 === k2 ? [p] : [p, sym];
+      if (isPreferredV2Cell(p, width, height, template)) {
+        preferredPairs.push(pair);
+      } else {
+        fallbackPairs.push(pair);
+      }
+    }
+  }
+
+  shuffleWithRng(preferredPairs, rng);
+  shuffleWithRng(fallbackPairs, rng);
+
+  const orderedPairs = [...preferredPairs, ...fallbackPairs];
+  const obstacles = [];
+  const obstacleSet = new Set();
+
+  for (const pair of orderedPairs) {
+    if (obstacles.length >= targetCount) {
+      break;
+    }
+
+    for (const pt of pair) {
+      obstacles.push(pt);
+      obstacleSet.add(pointKey(pt));
+    }
+
+    const connected =
+      hasFreeNeighbor(spawns.p1, width, height, obstacleSet) &&
+      hasFreeNeighbor(spawns.p2, width, height, obstacleSet) &&
+      hasValidPath({
+        width,
+        height,
+        obstacles,
+        start: spawns.p1,
+        goal: spawns.p2,
+      });
+
+    if (!connected) {
+      for (let k = 0; k < pair.length; k += 1) {
+        const removed = obstacles.pop();
+        obstacleSet.delete(pointKey(removed));
+      }
+    }
+  }
+
+  return {
+    width,
+    height,
+    template,
+    symmetry: 'central',
+    mapSeed: numericSeed,
+    obstacles: sortObstacles(obstacles),
+    spawns: {
+      p1: { ...spawns.p1 },
+      p2: { ...spawns.p2 },
+    },
+    portals: [],
+    tacticalTiles: [],
   };
 }

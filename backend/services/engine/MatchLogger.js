@@ -10,7 +10,17 @@ export class MatchLogger {
     this.stepCounter = 0;
   }
 
-  startMatch({ matchId, grid, bots = [], maxRounds = 50, suddenDeath = null }) {
+  startMatch({
+    matchId,
+    grid,
+    bots = [],
+    maxRounds = 50,
+    suddenDeath = null,
+    engineVersion = '1.0.0',
+    mapSeed = null,
+    template = null,
+    symmetry = null,
+  }) {
     this.matchId = matchId || this.matchId;
     this.stepCounter = 0;
 
@@ -26,13 +36,17 @@ export class MatchLogger {
 
     this.log = {
       metadata: {
+        engineVersion: engineVersion || '1.0.0',
         matchId: this.matchId,
         date: new Date().toISOString(),
         maxRounds,
+        ...(mapSeed !== null && mapSeed !== undefined ? { mapSeed } : {}),
         suddenDeath: suddenDeathMeta,
         grid: {
           width: grid?.width ?? 10,
           height: grid?.height ?? 10,
+          ...(template ? { template } : {}),
+          ...(symmetry ? { symmetry } : {}),
           obstacles: grid?.obstacles
             ? grid.obstacles.map((o) => ({ ...o }))
             : [],
@@ -45,6 +59,7 @@ export class MatchLogger {
           range: b.range,
           damage: b.damage,
           maxAp: b.maxAp,
+          ...(b.maxMp !== undefined ? { maxMp: b.maxMp } : {}),
           initialPosition: b.position ? { ...b.position } : null,
           initialDirection: b.direction || 'EAST',
         })),
@@ -126,6 +141,9 @@ export class MatchLogger {
         id: b.id,
         hp: b.hp,
         ap: b.ap,
+        ...(b.mp !== undefined ? { mp: b.mp } : {}),
+        ...(b.maxMp !== undefined ? { maxMp: b.maxMp } : {}),
+        ...(b.maxAp !== undefined ? { maxAp: b.maxAp } : {}),
         position: b.position ? { ...b.position } : null,
         direction: b.direction || 'EAST',
         isAlive: b.isAlive !== false && (b.hp === undefined || b.hp > 0),

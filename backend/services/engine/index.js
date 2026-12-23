@@ -2,20 +2,30 @@ import { Grid } from './Grid.js';
 import {
   CombatLoop,
   DEFAULT_CLASSES,
+  DEFAULT_CLASSES_V2,
+  DEFAULT_ENGINE_VERSION,
+  ENGINE_VERSION_V2,
+  MAX_ACTIONS_PER_TURN,
   ACTION_COSTS,
   CLASS_SKILLS,
+  isV2Engine,
 } from './CombatLoop.js';
 import { MatchLogger } from './MatchLogger.js';
 import { getLineOfSightTrace, hasLineOfSight } from './lineOfSight.js';
+import { hashSeed, createSeededRng, nextInt } from './prng.js';
 import {
   DEFAULT_MAP_DIMENSIONS,
+  V2_MAP_LIMITS,
+  V2_MAP_TEMPLATES,
   MAP_PRESETS,
   getDefaultSpawns,
+  getV2DefaultSpawns,
   getSymmetricPoint,
   hasValidPath,
   isSymmetricMap,
   validateTacticalMap,
   generateSymmetricMap,
+  generateV2Map,
 } from './mapGenerator.js';
 import {
   DEFAULT_SUDDEN_DEATH_CONFIG,
@@ -29,18 +39,30 @@ export {
   CombatLoop,
   MatchLogger,
   DEFAULT_CLASSES,
+  DEFAULT_CLASSES_V2,
+  DEFAULT_ENGINE_VERSION,
+  ENGINE_VERSION_V2,
+  MAX_ACTIONS_PER_TURN,
   ACTION_COSTS,
   CLASS_SKILLS,
+  isV2Engine,
   getLineOfSightTrace,
   hasLineOfSight,
+  hashSeed,
+  createSeededRng,
+  nextInt,
   DEFAULT_MAP_DIMENSIONS,
+  V2_MAP_LIMITS,
+  V2_MAP_TEMPLATES,
   MAP_PRESETS,
   getDefaultSpawns,
+  getV2DefaultSpawns,
   getSymmetricPoint,
   hasValidPath,
   isSymmetricMap,
   validateTacticalMap,
   generateSymmetricMap,
+  generateV2Map,
   DEFAULT_SUDDEN_DEATH_CONFIG,
   normalizeSuddenDeathConfig,
   computeSafeZone,
@@ -67,21 +89,46 @@ export function simulateMatch({
   gridOptions = { width: 10, height: 6 },
   matchId = null,
   maxRounds = 50,
+  engineVersion = DEFAULT_ENGINE_VERSION,
+  mapSeed = null,
   suddenDeath = undefined,
   decisionFn1 = null,
   decisionFn2 = null,
 } = {}) {
-  const suddenDeathConfig = normalizeSuddenDeathConfig(suddenDeath);
-  const grid = new Grid(gridOptions);
+  const isV2 = isV2Engine(engineVersion);
+  const resolvedSuddenDeath =
+    suddenDeath === undefined && isV2 ? { startRound: 20 } : suddenDeath;
+  const suddenDeathConfig = normalizeSuddenDeathConfig(resolvedSuddenDeath);
+
+  let effectiveGridOptions = gridOptions || {
+    width: isV2 ? V2_MAP_LIMITS.defaultWidth : 10,
+    height: isV2 ? V2_MAP_LIMITS.defaultHeight : 6,
+  };
+  if (
+    isV2 &&
+    !Array.isArray(effectiveGridOptions.obstacles) &&
+    (effectiveGridOptions.template || mapSeed !== null || effectiveGridOptions.mapSeed !== undefined)
+  ) {
+    effectiveGridOptions = generateV2Map({
+      width: effectiveGridOptions.width ?? V2_MAP_LIMITS.defaultWidth,
+      height: effectiveGridOptions.height ?? V2_MAP_LIMITS.defaultHeight,
+      template: effectiveGridOptions.template ?? 'central_pillars',
+      mapSeed: effectiveGridOptions.mapSeed ?? mapSeed ?? 1,
+    });
+  }
+
+  const grid = new Grid(effectiveGridOptions);
   const combat = new CombatLoop({
     grid,
     bot1,
     bot2,
     maxRounds,
+    engineVersion,
     suddenDeath: suddenDeathConfig,
   });
   combat.initCombat();
 
+  const resolvedMapSeed = effectiveGridOptions.mapSeed ?? mapSeed;
   const logger = new MatchLogger({ matchId });
   logger.startMatch({
     matchId,
@@ -89,6 +136,10 @@ export function simulateMatch({
     bots: [bot1, bot2],
     maxRounds,
     suddenDeath: suddenDeathConfig,
+    engineVersion,
+    mapSeed: resolvedMapSeed,
+    template: effectiveGridOptions.template ?? null,
+    symmetry: effectiveGridOptions.symmetry ?? null,
   });
 
   const getBotStates = () => [
@@ -96,6 +147,7 @@ export function simulateMatch({
       id: bot1.id,
       hp: bot1.hp,
       ap: bot1.ap,
+      ...(isV2 ? { maxAp: bot1.maxAp, mp: bot1.mp, maxMp: bot1.maxMp } : {}),
       position: { ...bot1.position },
       direction: bot1.direction,
       isAlive: bot1.isAlive,
@@ -105,6 +157,7 @@ export function simulateMatch({
       id: bot2.id,
       hp: bot2.hp,
       ap: bot2.ap,
+      ...(isV2 ? { maxAp: bot2.maxAp, mp: bot2.mp, maxMp: bot2.maxMp } : {}),
       position: { ...bot2.position },
       direction: bot2.direction,
       isAlive: bot2.isAlive,
@@ -113,6 +166,8 @@ export function simulateMatch({
   ];
 
   let lastLoggedEnvRound = 0;
+  let lastTurnKey = '';
+  let actionsInCurrentTurn = 0;
 
   while (!combat.isGameOver() && combat.roundNumber <= maxRounds) {
     const roundNumber = combat.roundNumber;
@@ -128,8 +183,30 @@ export function simulateMatch({
     }
 
     const activeBot = combat.getActiveBot();
+    const turnKey = `${roundNumber}:${activeBot.id}`;
+    if (turnKey !== lastTurnKey) {
+      lastTurnKey = turnKey;
+      actionsInCurrentTurn = 0;
+    }
+
     const isBot1 = activeBot.id === bot1.id;
     const decisionFn = isBot1 ? decisionFn1 : decisionFn2;
+
+    if (isV2 && actionsInCurrentTurn >= MAX_ACTIONS_PER_TURN) {
+      activeBot.ap = 0;
+      activeBot.mp = 0;
+      combat.nextTurn();
+      logger.logTurn({
+        botId: activeBot.id,
+        action: { type: 'PASS' },
+        result: { success: false, reason: 'MAX_ACTIONS_REACHED' },
+        events: [{ type: 'TURN_PASSED', botId: activeBot.id }],
+        botStates: getBotStates(),
+      });
+      continue;
+    }
+
+    actionsInCurrentTurn += 1;
 
     let action = { type: 'PASS' };
     if (typeof decisionFn === 'function') {
@@ -252,6 +329,9 @@ export function simulateMatch({
       }
       if (!combat.isGameOver()) {
         activeBot.ap = 0;
+        if (isV2) {
+          activeBot.mp = 0;
+        }
         combat.nextTurn();
       }
     }

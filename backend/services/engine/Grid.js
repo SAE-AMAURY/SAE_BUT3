@@ -8,7 +8,7 @@ import {
  * Issue #29 : Matrice de jeu (coordonnées X/Y) et positionnement initial.
  */
 export class Grid {
-  constructor({ width = 10, height = 10, obstacles = [] } = {}) {
+  constructor({ width = 10, height = 10, obstacles = [], spawns = null } = {}) {
     if (
       !Number.isInteger(width) ||
       !Number.isInteger(height) ||
@@ -22,6 +22,13 @@ export class Grid {
     this.height = height;
     this.obstacles = obstacles.map((obs) => ({ x: obs.x, y: obs.y }));
     this.obstacleKeySet = new Set(this.obstacles.map((o) => `${o.x},${o.y}`));
+    this.spawns =
+      spawns && spawns.p1 && spawns.p2
+        ? {
+            p1: { x: spawns.p1.x, y: spawns.p1.y },
+            p2: { x: spawns.p2.x, y: spawns.p2.y },
+          }
+        : null;
 
     this.bots = new Map();
     this.occupiedCells = new Map(); // "x,y" => botId
@@ -130,10 +137,15 @@ export class Grid {
     return true;
   }
 
-  setInitialPositions(bot1, bot2) {
+  setInitialPositions(bot1, bot2, spawns = null) {
+    const resolvedSpawns = spawns ?? this.spawns;
     const midY = Math.floor(this.height / 2);
-    const pos1 = { x: 1, y: midY };
-    const pos2 = { x: this.width - 2, y: midY };
+    const pos1 = resolvedSpawns?.p1
+      ? { x: resolvedSpawns.p1.x, y: resolvedSpawns.p1.y }
+      : { x: 1, y: midY };
+    const pos2 = resolvedSpawns?.p2
+      ? { x: resolvedSpawns.p2.x, y: resolvedSpawns.p2.y }
+      : { x: this.width - 2, y: midY };
 
     bot1.direction = 'EAST';
     bot2.direction = 'WEST';

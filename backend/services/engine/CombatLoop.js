@@ -8,11 +8,56 @@ import {
  * Boucle de combat tour par tour du jeu CodeArena.
  * Issue #30 : Points d'action, calcul des dégâts et points de vie.
  */
+export const DEFAULT_ENGINE_VERSION = '1.0.0';
+export const ENGINE_VERSION_V2 = '2.0.0';
+export const MAX_ACTIONS_PER_TURN = 12;
+
+export function isV2Engine(engineVersion = DEFAULT_ENGINE_VERSION) {
+  return (
+    typeof engineVersion === 'string' && engineVersion.trim().startsWith('2.')
+  );
+}
+
 export const DEFAULT_CLASSES = {
   Guerrier: { name: 'Guerrier', baseHealth: 100, baseRange: 1, baseDamage: 25 },
   Tank: { name: 'Tank', baseHealth: 160, baseRange: 1, baseDamage: 15 },
   Sniper: { name: 'Sniper', baseHealth: 70, baseRange: 4, baseDamage: 35 },
 };
+
+export const DEFAULT_CLASSES_V2 = Object.freeze({
+  Guerrier: {
+    name: 'Guerrier',
+    baseHealth: 130,
+    baseRange: 1,
+    baseDamage: 18,
+    baseAp: 6,
+    baseMp: 4,
+  },
+  Tank: {
+    name: 'Tank',
+    baseHealth: 170,
+    baseRange: 1,
+    baseDamage: 14,
+    baseAp: 6,
+    baseMp: 3,
+  },
+  Sniper: {
+    name: 'Sniper',
+    baseHealth: 100,
+    baseRange: 4,
+    baseDamage: 18,
+    baseAp: 6,
+    baseMp: 3,
+  },
+  Technomancien: {
+    name: 'Technomancien',
+    baseHealth: 110,
+    baseRange: 3,
+    baseDamage: 14,
+    baseAp: 7,
+    baseMp: 4,
+  },
+});
 
 export const ACTION_COSTS = {
   MOVE: 1,
@@ -47,14 +92,21 @@ export class CombatLoop {
     bot2,
     maxRounds = 50,
     maxAp = 3,
+    maxMp = 3,
+    engineVersion = DEFAULT_ENGINE_VERSION,
     suddenDeath = undefined,
   } = {}) {
     this.grid = grid;
     this.bot1 = bot1;
     this.bot2 = bot2;
     this.maxRounds = maxRounds;
-    this.maxAp = maxAp;
-    this.suddenDeath = normalizeSuddenDeathConfig(suddenDeath);
+    this.engineVersion = engineVersion || DEFAULT_ENGINE_VERSION;
+    this.isV2 = isV2Engine(this.engineVersion);
+    this.maxAp = this.isV2 && maxAp === 3 ? 6 : maxAp;
+    this.maxMp = maxMp;
+    this.suddenDeath = normalizeSuddenDeathConfig(
+      suddenDeath === undefined && this.isV2 ? { startRound: 20 } : suddenDeath
+    );
     this.roundNumber = 1;
     this.status = 'READY'; // 'READY' | 'IN_PROGRESS' | 'FINISHED'
     this.activeBot = null;
@@ -74,7 +126,14 @@ export class CombatLoop {
     this._setupBotStats(this.bot1);
     this._setupBotStats(this.bot2);
 
-    this.grid.setInitialPositions(this.bot1, this.bot2);
+    const spawns =
+      this.isV2 && !this.grid.spawns
+        ? {
+            p1: { x: 0, y: 0 },
+            p2: { x: this.grid.width - 1, y: this.grid.height - 1 },
+          }
+        : null;
+    this.grid.setInitialPositions(this.bot1, this.bot2, spawns);
 
     this.roundNumber = 1;
     this.status = 'IN_PROGRESS';
@@ -196,19 +255,26 @@ export class CombatLoop {
   }
 
   _setupBotStats(bot) {
-    const classData = DEFAULT_CLASSES[bot.class] || {
+    const classTable = this.isV2 ? DEFAULT_CLASSES_V2 : DEFAULT_CLASSES;
+    const classData = classTable[bot.class] || {
       name: bot.class || 'Custom',
-      baseHealth: 100,
+      baseHealth: this.isV2 ? 120 : 100,
       baseRange: 1,
-      baseDamage: 20,
+      baseDamage: this.isV2 ? 16 : 20,
+      baseAp: this.maxAp,
+      baseMp: this.maxMp,
     };
 
     bot.maxHp = bot.maxHp ?? classData.baseHealth;
     bot.hp = bot.hp ?? bot.maxHp;
     bot.range = bot.range ?? classData.baseRange;
     bot.damage = bot.damage ?? classData.baseDamage;
-    bot.maxAp = bot.maxAp ?? this.maxAp;
+    bot.maxAp = bot.maxAp ?? (this.isV2 ? classData.baseAp : this.maxAp);
     bot.ap = bot.maxAp;
+    if (this.isV2) {
+      bot.maxMp = bot.maxMp ?? classData.baseMp ?? this.maxMp;
+      bot.mp = bot.maxMp;
+    }
     bot.isAlive = bot.hp > 0;
     bot.shieldActive = false;
   }
@@ -292,9 +358,13 @@ export class CombatLoop {
         this.checkWinConditions();
         return false;
       }
-      // Réinitialisation des PA
+      // Réinitialisation des PA (et PM en v2)
       this.bot1.ap = this.bot1.maxAp;
       this.bot2.ap = this.bot2.maxAp;
+      if (this.isV2) {
+        this.bot1.mp = this.bot1.maxMp;
+        this.bot2.mp = this.bot2.maxMp;
+      }
       this.activeBot = this.bot1;
     }
 
@@ -330,15 +400,24 @@ export class CombatLoop {
 
     if (actionType === 'PASS') {
       bot.ap = 0;
+      if (this.isV2) {
+        bot.mp = 0;
+      }
       this.nextTurn();
-      return { success: true, action: 'PASS' };
-    }
-
-    if (bot.ap < cost) {
-      return { success: false, reason: 'INSUFFICIENT_AP' };
+      return this.isV2
+        ? { success: true, action: 'PASS', apSpent: 0, mpSpent: 0 }
+        : { success: true, action: 'PASS' };
     }
 
     if (actionType === 'MOVE') {
+      if (this.isV2) {
+        if (bot.mp < cost) {
+          return { success: false, reason: 'INSUFFICIENT_MP' };
+        }
+      } else if (bot.ap < cost) {
+        return { success: false, reason: 'INSUFFICIENT_AP' };
+      }
+
       let targetPos = action.target;
       if (!targetPos && action.direction) {
         const dir = action.direction.toUpperCase();
@@ -359,11 +438,30 @@ export class CombatLoop {
         return { success: false, reason: 'ILLEGAL_MOVE' };
       }
 
-      bot.ap -= cost;
+      if (this.isV2) {
+        bot.mp -= cost;
+      } else {
+        bot.ap -= cost;
+      }
       if (action.direction) bot.direction = action.direction;
 
-      if (bot.ap === 0) {
+      const turnEnded = this.isV2
+        ? bot.ap === 0 && bot.mp === 0
+        : bot.ap === 0;
+      if (turnEnded) {
         this.nextTurn();
+      }
+
+      if (this.isV2) {
+        return {
+          success: true,
+          action: 'MOVE',
+          position: { ...bot.position },
+          apRemaining: bot.ap,
+          mpRemaining: bot.mp,
+          apSpent: 0,
+          mpSpent: cost,
+        };
       }
 
       return {
@@ -372,6 +470,10 @@ export class CombatLoop {
         position: { ...bot.position },
         apRemaining: bot.ap,
       };
+    }
+
+    if (bot.ap < cost) {
+      return { success: false, reason: 'INSUFFICIENT_AP' };
     }
 
     if (actionType === 'ATTACK') {
@@ -411,8 +513,11 @@ export class CombatLoop {
       );
 
       const gameOver = this.checkWinConditions();
+      const shouldEndTurn = this.isV2
+        ? bot.ap === 0 && bot.mp === 0
+        : bot.ap === 0;
 
-      if (!gameOver && bot.ap === 0) {
+      if (!gameOver && shouldEndTurn) {
         this.nextTurn();
       }
 
@@ -424,6 +529,9 @@ export class CombatLoop {
         shieldAbsorbed,
         targetHp: opponent.hp,
         apRemaining: bot.ap,
+        ...(this.isV2
+          ? { mpRemaining: bot.mp, apSpent: cost, mpSpent: 0 }
+          : {}),
         elimination: !opponent.isAlive,
       };
     }
@@ -432,7 +540,10 @@ export class CombatLoop {
       bot.ap -= cost;
       bot.shieldActive = true;
 
-      if (bot.ap === 0) {
+      const shouldEndTurn = this.isV2
+        ? bot.ap === 0 && bot.mp === 0
+        : bot.ap === 0;
+      if (shouldEndTurn) {
         this.nextTurn();
       }
 
@@ -441,6 +552,9 @@ export class CombatLoop {
         action: 'SHIELD',
         shieldActive: true,
         apRemaining: bot.ap,
+        ...(this.isV2
+          ? { mpRemaining: bot.mp, apSpent: cost, mpSpent: 0 }
+          : {}),
       };
     }
 
@@ -491,7 +605,10 @@ export class CombatLoop {
       }
 
       const gameOver = this.checkWinConditions();
-      if (!gameOver && bot.ap === 0) {
+      const shouldEndTurn = this.isV2
+        ? bot.ap === 0 && bot.mp === 0
+        : bot.ap === 0;
+      if (!gameOver && shouldEndTurn) {
         this.nextTurn();
       }
 
@@ -505,6 +622,9 @@ export class CombatLoop {
         shieldAbsorbed,
         targetHp: canHit ? opponent.hp : null,
         apRemaining: bot.ap,
+        ...(this.isV2
+          ? { mpRemaining: bot.mp, apSpent: cost, mpSpent: 0 }
+          : {}),
         elimination: canHit ? !opponent.isAlive : false,
       };
     }
@@ -545,7 +665,10 @@ export class CombatLoop {
       const { damage, shieldAbsorbed } = this._applyDamage(opponent, rawDamage);
 
       const gameOver = this.checkWinConditions();
-      if (!gameOver && bot.ap === 0) {
+      const shouldEndTurn = this.isV2
+        ? bot.ap === 0 && bot.mp === 0
+        : bot.ap === 0;
+      if (!gameOver && shouldEndTurn) {
         this.nextTurn();
       }
 
@@ -557,6 +680,9 @@ export class CombatLoop {
         shieldAbsorbed,
         targetHp: opponent.hp,
         apRemaining: bot.ap,
+        ...(this.isV2
+          ? { mpRemaining: bot.mp, apSpent: cost, mpSpent: 0 }
+          : {}),
         elimination: !opponent.isAlive,
       };
     }

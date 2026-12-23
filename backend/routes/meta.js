@@ -53,6 +53,7 @@ function formatHistoryRow(row, playerId) {
 
   return {
     match_id: Number(row.match_id),
+    engine_version: row.engine_version ?? '1.0.0',
     result,
     status: row.status,
     scores: {
@@ -206,6 +207,7 @@ export function createGetMatchHistoryHandler(db = pool) {
              m.p2_elo_delta,
              m.p1_class_id,
              m.p2_class_id,
+             m.engine_version,
              m.match_date,
              m.finished_at,
              u1.username AS p1_username,
@@ -286,7 +288,13 @@ export function createGetMatchRoundsHandler(
       }
 
       const rounds = await matchRepository.getMatchRounds(matchId);
-      return res.status(200).json({ match, rounds });
+      return res.status(200).json({
+        match: {
+          ...match,
+          engine_version: match.engine_version ?? '1.0.0',
+        },
+        rounds,
+      });
     } catch (error) {
       if (process.env.NODE_ENV !== 'test') {
         console.error('Erreur GET /api/matches/:id/rounds:', error);

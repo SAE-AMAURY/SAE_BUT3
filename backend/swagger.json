@@ -852,7 +852,7 @@
           }
         ],
         "responses": {
-          "200": { "description": "Liste paginée des matchs terminés" },
+          "200": { "description": "Liste paginée des matchs terminés (inclut engine_version)" },
           "400": { "description": "Paramètres de pagination invalides" },
           "401": { "description": "Token manquant" },
           "403": { "description": "Token invalide ou expiré" },
@@ -873,7 +873,7 @@
           }
         ],
         "responses": {
-          "200": { "description": "Manches et replays JSON du match" },
+          "200": { "description": "Manches et replays JSON du match (inclut match.engine_version, défaut 1.0.0)" },
           "400": { "description": "Identifiant de match invalide" },
           "401": { "description": "Token manquant" },
           "403": { "description": "Accès interdit (non participant ou token invalide)" },

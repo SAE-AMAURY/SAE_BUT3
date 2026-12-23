@@ -364,5 +364,118 @@ def on_tick(game):
         self.assertEqual(bot2_turns[0]['result']['reason'], 'SKILL_NOT_ALLOWED_FOR_CLASS')
 
 
+class TestV2EnginePaPmAndGrids(unittest.TestCase):
+    """Tests v2.0 (Issue #146) : PRNG Mulberry32, cartes 14x10-16x12 et PA/PM."""
+
+    def test_prng_determinism_and_v2_map_invariants(self):
+        from judge.map_generator import (
+            V2_MAP_TEMPLATES,
+            generate_v2_map,
+            has_valid_path,
+            is_symmetric_map,
+        )
+        from judge.prng import create_seeded_rng, hash_seed
+
+        self.assertEqual(hash_seed('codearena-v2-seed'), hash_seed('codearena-v2-seed'))
+        self.assertEqual(hash_seed(-1), 0xFFFFFFFF)
+
+        rng_a = create_seeded_rng(1847291032)
+        rng_b = create_seeded_rng(1847291032)
+        for _ in range(10):
+            val_a = rng_a()
+            val_b = rng_b()
+            self.assertEqual(val_a, val_b)
+            self.assertGreaterEqual(val_a, 0.0)
+            self.assertLess(val_a, 1.0)
+
+        for template in V2_MAP_TEMPLATES:
+            m1 = generate_v2_map(width=14, height=10, template=template, map_seed=123456)
+            m2 = generate_v2_map(width=14, height=10, template=template, map_seed=123456)
+            self.assertEqual(m1, m2)
+            self.assertTrue(is_symmetric_map(14, 10, m1['obstacles'], 'central'))
+            self.assertTrue(
+                has_valid_path(14, 10, m1['obstacles'], m1['spawns']['p1'], m1['spawns']['p2'])
+            )
+
+    def test_pa_pm_separation_and_move_before_after_attack(self):
+        from judge.engine import CombatLoop, Grid
+
+        grid = Grid(width=14, height=10)
+        bot1 = {'id': 'b1', 'name': 'Alpha', 'class': 'Guerrier'}
+        bot2 = {'id': 'b2', 'name': 'Omega', 'class': 'Tank'}
+        combat = CombatLoop(grid=grid, bot1=bot1, bot2=bot2, engine_version='2.0.0')
+        combat.init_combat()
+
+        self.assertEqual(bot1['maxHp'], 130)
+        self.assertEqual(bot1['maxAp'], 6)
+        self.assertEqual(bot1['maxMp'], 4)
+        self.assertEqual(bot1['position'], {'x': 0, 'y': 0})
+        self.assertEqual(bot2['position'], {'x': 13, 'y': 9})
+
+        grid.place_bot(bot1, {'x': 5, 'y': 5})
+        grid.place_bot(bot2, {'x': 7, 'y': 5})
+
+        mv1 = combat.execute_action('b1', {'type': 'MOVE', 'direction': 'RIGHT'})
+        self.assertTrue(mv1['success'])
+        self.assertEqual(mv1['apSpent'], 0)
+        self.assertEqual(mv1['mpSpent'], 1)
+        self.assertEqual(bot1['ap'], 6)
+        self.assertEqual(bot1['mp'], 3)
+
+        atk = combat.execute_action('b1', {'type': 'ATTACK', 'targetId': 'b2'})
+        self.assertTrue(atk['success'])
+        self.assertEqual(atk['apSpent'], 2)
+        self.assertEqual(atk['mpSpent'], 0)
+        self.assertEqual(bot1['ap'], 4)
+        self.assertEqual(bot1['mp'], 3)
+        self.assertEqual(bot2['hp'], 152)
+
+        for _ in range(3):
+            self.assertTrue(
+                combat.execute_action('b1', {'type': 'MOVE', 'direction': 'LEFT'})['success']
+            )
+        no_mp = combat.execute_action('b1', {'type': 'MOVE', 'direction': 'LEFT'})
+        self.assertFalse(no_mp['success'])
+        self.assertEqual(no_mp['reason'], 'INSUFFICIENT_MP')
+
+        combat.execute_action('b1', {'type': 'PASS'})
+        combat.execute_action('b2', {'type': 'PASS'})
+        self.assertEqual(combat.round_number, 2)
+        self.assertEqual(bot1['ap'], 6)
+        self.assertEqual(bot1['mp'], 4)
+
+    def test_run_match_v2_exposes_mp_and_engine_version(self):
+        from judge import run_match
+
+        code_p1 = """
+def on_tick(game):
+    if game.me.mp > 0 and game.enemy is not None:
+        return game.move_towards(game.enemy)
+    return game.wait()
+"""
+        code_p2 = """
+def on_tick(game):
+    return game.wait()
+"""
+        result = run_match(
+            {
+                'engineVersion': '2.0.0',
+                'mapSeed': 777,
+                'matchId': 'v2-py-test',
+                'maxRounds': 2,
+                'gridOptions': {'width': 14, 'height': 10, 'template': 'central_pillars'},
+                'bot1': {'id': 'bot1', 'name': 'A', 'class': 'Guerrier'},
+                'bot2': {'id': 'bot2', 'name': 'B', 'class': 'Tank'},
+                'code1': code_p1,
+                'code2': code_p2,
+                'suddenDeath': False,
+            }
+        )
+        self.assertEqual(result['log']['metadata']['engineVersion'], '2.0.0')
+        self.assertEqual(result['log']['metadata']['grid']['width'], 14)
+        self.assertEqual(result['log']['metadata']['grid']['height'], 10)
+        self.assertEqual(result['log']['rounds'][0]['turns'][0]['snapshot'][0]['maxMp'], 4)
+
+
 if __name__ == '__main__':
     unittest.main()

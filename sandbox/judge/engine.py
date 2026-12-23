@@ -3,10 +3,54 @@
 from datetime import datetime, timezone
 import time
 
+DEFAULT_ENGINE_VERSION = '1.0.0'
+ENGINE_VERSION_V2 = '2.0.0'
+MAX_ACTIONS_PER_TURN = 12
+
+
+def is_v2_engine(engine_version=DEFAULT_ENGINE_VERSION):
+    return isinstance(engine_version, str) and engine_version.strip().startswith('2.')
+
+
 DEFAULT_CLASSES = {
     'Guerrier': {'name': 'Guerrier', 'baseHealth': 100, 'baseRange': 1, 'baseDamage': 25},
     'Tank': {'name': 'Tank', 'baseHealth': 160, 'baseRange': 1, 'baseDamage': 15},
     'Sniper': {'name': 'Sniper', 'baseHealth': 70, 'baseRange': 4, 'baseDamage': 35},
+}
+
+DEFAULT_CLASSES_V2 = {
+    'Guerrier': {
+        'name': 'Guerrier',
+        'baseHealth': 130,
+        'baseRange': 1,
+        'baseDamage': 18,
+        'baseAp': 6,
+        'baseMp': 4,
+    },
+    'Tank': {
+        'name': 'Tank',
+        'baseHealth': 170,
+        'baseRange': 1,
+        'baseDamage': 14,
+        'baseAp': 6,
+        'baseMp': 3,
+    },
+    'Sniper': {
+        'name': 'Sniper',
+        'baseHealth': 100,
+        'baseRange': 4,
+        'baseDamage': 18,
+        'baseAp': 6,
+        'baseMp': 3,
+    },
+    'Technomancien': {
+        'name': 'Technomancien',
+        'baseHealth': 110,
+        'baseRange': 3,
+        'baseDamage': 14,
+        'baseAp': 7,
+        'baseMp': 4,
+    },
 }
 
 ACTION_COSTS = {
@@ -225,7 +269,7 @@ def has_line_of_sight(pos_a, pos_b, width=None, height=None, is_obstacle=None):
 class Grid:
     """Grille tactique 2D."""
 
-    def __init__(self, width=10, height=10, obstacles=None):
+    def __init__(self, width=10, height=10, obstacles=None, spawns=None):
         if (
             not isinstance(width, int)
             or isinstance(width, bool)
@@ -242,6 +286,17 @@ class Grid:
             {'x': int(obs['x']), 'y': int(obs['y'])} for obs in (obstacles or [])
         ]
         self.obstacle_keys = {(o['x'], o['y']) for o in self.obstacles}
+        if (
+            isinstance(spawns, dict)
+            and isinstance(spawns.get('p1'), dict)
+            and isinstance(spawns.get('p2'), dict)
+        ):
+            self.spawns = {
+                'p1': {'x': int(spawns['p1']['x']), 'y': int(spawns['p1']['y'])},
+                'p2': {'x': int(spawns['p2']['x']), 'y': int(spawns['p2']['y'])},
+            }
+        else:
+            self.spawns = None
         self.bots = {}
         self.occupied_cells = {}
 
@@ -316,10 +371,17 @@ class Grid:
         self.occupied_cells[(tx, ty)] = bot['id']
         return True
 
-    def set_initial_positions(self, bot1, bot2):
+    def set_initial_positions(self, bot1, bot2, spawns=None):
+        resolved = spawns if spawns is not None else self.spawns
         mid_y = self.height // 2
-        pos1 = {'x': 1, 'y': mid_y}
-        pos2 = {'x': self.width - 2, 'y': mid_y}
+        if isinstance(resolved, dict) and isinstance(resolved.get('p1'), dict):
+            pos1 = {'x': resolved['p1']['x'], 'y': resolved['p1']['y']}
+        else:
+            pos1 = {'x': 1, 'y': mid_y}
+        if isinstance(resolved, dict) and isinstance(resolved.get('p2'), dict):
+            pos2 = {'x': resolved['p2']['x'], 'y': resolved['p2']['y']}
+        else:
+            pos2 = {'x': self.width - 2, 'y': mid_y}
 
         bot1['direction'] = 'EAST'
         bot2['direction'] = 'WEST'
@@ -348,13 +410,29 @@ class Grid:
 class CombatLoop:
     """Boucle de combat tour par tour."""
 
-    def __init__(self, grid, bot1, bot2, max_rounds=50, max_ap=3, sudden_death=None):
+    def __init__(
+        self,
+        grid,
+        bot1,
+        bot2,
+        max_rounds=50,
+        max_ap=3,
+        max_mp=3,
+        engine_version=DEFAULT_ENGINE_VERSION,
+        sudden_death=None,
+    ):
         self.grid = grid
         self.bot1 = bot1
         self.bot2 = bot2
         self.max_rounds = max_rounds
-        self.max_ap = max_ap
-        self.sudden_death = normalize_sudden_death_config(sudden_death)
+        self.engine_version = engine_version or DEFAULT_ENGINE_VERSION
+        self.is_v2 = is_v2_engine(self.engine_version)
+        self.max_ap = 6 if (self.is_v2 and max_ap == 3) else max_ap
+        self.max_mp = max_mp
+        effective_sd = (
+            {'startRound': 20} if (sudden_death is None and self.is_v2) else sudden_death
+        )
+        self.sudden_death = normalize_sudden_death_config(effective_sd)
         self.round_number = 1
         self.status = 'READY'
         self.active_bot = None
@@ -372,7 +450,15 @@ class CombatLoop:
     def init_combat(self):
         self._setup_bot_stats(self.bot1)
         self._setup_bot_stats(self.bot2)
-        self.grid.set_initial_positions(self.bot1, self.bot2)
+        spawns = (
+            {
+                'p1': {'x': 0, 'y': 0},
+                'p2': {'x': self.grid.width - 1, 'y': self.grid.height - 1},
+            }
+            if (self.is_v2 and not self.grid.spawns)
+            else None
+        )
+        self.grid.set_initial_positions(self.bot1, self.bot2, spawns)
         self.round_number = 1
         self.status = 'IN_PROGRESS'
         self.active_bot = self.bot1
@@ -473,9 +559,17 @@ class CombatLoop:
 
     def _setup_bot_stats(self, bot):
         cls_name = bot.get('class') or 'Custom'
-        cls_data = DEFAULT_CLASSES.get(
+        table = DEFAULT_CLASSES_V2 if self.is_v2 else DEFAULT_CLASSES
+        cls_data = table.get(
             cls_name,
-            {'name': cls_name, 'baseHealth': 100, 'baseRange': 1, 'baseDamage': 20},
+            {
+                'name': cls_name,
+                'baseHealth': 120 if self.is_v2 else 100,
+                'baseRange': 1,
+                'baseDamage': 16 if self.is_v2 else 20,
+                'baseAp': self.max_ap,
+                'baseMp': self.max_mp,
+            },
         )
         if bot.get('maxHp') is None:
             bot['maxHp'] = cls_data['baseHealth']
@@ -486,8 +580,15 @@ class CombatLoop:
         if bot.get('damage') is None:
             bot['damage'] = cls_data['baseDamage']
         if bot.get('maxAp') is None:
-            bot['maxAp'] = 2 if cls_name == 'Tank' else self.max_ap
+            if self.is_v2:
+                bot['maxAp'] = cls_data.get('baseAp', self.max_ap)
+            else:
+                bot['maxAp'] = 2 if cls_name == 'Tank' else self.max_ap
         bot['ap'] = bot['maxAp']
+        if self.is_v2:
+            if bot.get('maxMp') is None:
+                bot['maxMp'] = cls_data.get('baseMp', self.max_mp)
+            bot['mp'] = bot['maxMp']
         bot['isAlive'] = bot['hp'] > 0
         bot['shieldActive'] = False
 
@@ -558,6 +659,9 @@ class CombatLoop:
                 return False
             self.bot1['ap'] = self.bot1['maxAp']
             self.bot2['ap'] = self.bot2['maxAp']
+            if self.is_v2:
+                self.bot1['mp'] = self.bot1['maxMp']
+                self.bot2['mp'] = self.bot2['maxMp']
             self.active_bot = self.bot1
 
         self.active_bot['shieldActive'] = False
@@ -587,13 +691,20 @@ class CombatLoop:
 
         if action_type == 'PASS':
             bot['ap'] = 0
+            if self.is_v2:
+                bot['mp'] = 0
             self.next_turn()
+            if self.is_v2:
+                return {'success': True, 'action': 'PASS', 'apSpent': 0, 'mpSpent': 0}
             return {'success': True, 'action': 'PASS'}
 
-        if bot['ap'] < cost:
-            return {'success': False, 'reason': 'INSUFFICIENT_AP'}
-
         if action_type == 'MOVE':
+            if self.is_v2:
+                if bot['mp'] < cost:
+                    return {'success': False, 'reason': 'INSUFFICIENT_MP'}
+            elif bot['ap'] < cost:
+                return {'success': False, 'reason': 'INSUFFICIENT_AP'}
+
             target_pos = action.get('target')
             direction = action.get('direction')
             if not target_pos and direction:
@@ -611,19 +722,35 @@ class CombatLoop:
             if not self.grid.move_bot(bot['id'], target_pos):
                 return {'success': False, 'reason': 'ILLEGAL_MOVE'}
 
-            bot['ap'] -= cost
+            if self.is_v2:
+                bot['mp'] -= cost
+            else:
+                bot['ap'] -= cost
             if direction:
                 bot['direction'] = str(direction).upper()
 
-            if bot['ap'] == 0:
+            turn_ended = (
+                (bot['ap'] == 0 and bot['mp'] == 0)
+                if self.is_v2
+                else (bot['ap'] == 0)
+            )
+            if turn_ended:
                 self.next_turn()
 
-            return {
+            result = {
                 'success': True,
                 'action': 'MOVE',
                 'position': dict(bot['position']),
                 'apRemaining': bot['ap'],
             }
+            if self.is_v2:
+                result['mpRemaining'] = bot['mp']
+                result['apSpent'] = 0
+                result['mpSpent'] = cost
+            return result
+
+        if bot['ap'] < cost:
+            return {'success': False, 'reason': 'INSUFFICIENT_AP'}
 
         if action_type == 'ATTACK':
             opponent = self.get_opponent(bot['id'])
@@ -653,10 +780,15 @@ class CombatLoop:
             damage, shield_absorbed = self._apply_damage(opponent, bot['damage'])
 
             game_over = self.check_win_conditions()
-            if not game_over and bot['ap'] == 0:
+            should_end_turn = (
+                (bot['ap'] == 0 and bot['mp'] == 0)
+                if self.is_v2
+                else (bot['ap'] == 0)
+            )
+            if not game_over and should_end_turn:
                 self.next_turn()
 
-            return {
+            res = {
                 'success': True,
                 'action': 'ATTACK',
                 'targetId': opponent['id'],
@@ -666,20 +798,35 @@ class CombatLoop:
                 'apRemaining': bot['ap'],
                 'elimination': not opponent['isAlive'],
             }
+            if self.is_v2:
+                res['mpRemaining'] = bot['mp']
+                res['apSpent'] = cost
+                res['mpSpent'] = 0
+            return res
 
         if action_type == 'SHIELD':
             bot['ap'] -= cost
             bot['shieldActive'] = True
 
-            if bot['ap'] == 0:
+            should_end_turn = (
+                (bot['ap'] == 0 and bot['mp'] == 0)
+                if self.is_v2
+                else (bot['ap'] == 0)
+            )
+            if should_end_turn:
                 self.next_turn()
 
-            return {
+            res = {
                 'success': True,
                 'action': 'SHIELD',
                 'shieldActive': True,
                 'apRemaining': bot['ap'],
             }
+            if self.is_v2:
+                res['mpRemaining'] = bot['mp']
+                res['apSpent'] = cost
+                res['mpSpent'] = 0
+            return res
 
         if action_type == 'CHARGE':
             raw_dir = action.get('direction')
@@ -719,10 +866,15 @@ class CombatLoop:
                 damage, shield_absorbed = self._apply_damage(opponent, raw_damage)
 
             game_over = self.check_win_conditions()
-            if not game_over and bot['ap'] == 0:
+            should_end_turn = (
+                (bot['ap'] == 0 and bot['mp'] == 0)
+                if self.is_v2
+                else (bot['ap'] == 0)
+            )
+            if not game_over and should_end_turn:
                 self.next_turn()
 
-            return {
+            res = {
                 'success': True,
                 'action': 'CHARGE',
                 'stepsMoved': steps_moved,
@@ -734,6 +886,11 @@ class CombatLoop:
                 'apRemaining': bot['ap'],
                 'elimination': not opponent['isAlive'] if can_hit else False,
             }
+            if self.is_v2:
+                res['mpRemaining'] = bot['mp']
+                res['apSpent'] = cost
+                res['mpSpent'] = 0
+            return res
 
         if action_type == 'SNIPE':
             opponent = self.get_opponent(bot['id'])
@@ -765,10 +922,15 @@ class CombatLoop:
             damage, shield_absorbed = self._apply_damage(opponent, raw_damage)
 
             game_over = self.check_win_conditions()
-            if not game_over and bot['ap'] == 0:
+            should_end_turn = (
+                (bot['ap'] == 0 and bot['mp'] == 0)
+                if self.is_v2
+                else (bot['ap'] == 0)
+            )
+            if not game_over and should_end_turn:
                 self.next_turn()
 
-            return {
+            res = {
                 'success': True,
                 'action': 'SNIPE',
                 'targetId': opponent['id'],
@@ -778,6 +940,11 @@ class CombatLoop:
                 'apRemaining': bot['ap'],
                 'elimination': not opponent['isAlive'],
             }
+            if self.is_v2:
+                res['mpRemaining'] = bot['mp']
+                res['apSpent'] = cost
+                res['mpSpent'] = 0
+            return res
 
         return {'success': False, 'reason': 'UNKNOWN_ACTION'}
 
@@ -791,7 +958,18 @@ class MatchLogger:
         self.current_round = None
         self.step_counter = 0
 
-    def start_match(self, match_id, grid, bots, max_rounds=50, sudden_death=None):
+    def start_match(
+        self,
+        match_id,
+        grid,
+        bots,
+        max_rounds=50,
+        sudden_death=None,
+        engine_version=DEFAULT_ENGINE_VERSION,
+        map_seed=None,
+        template=None,
+        symmetry=None,
+    ):
         self.match_id = match_id or self.match_id
         self.step_counter = 0
         sudden_death_meta = (
@@ -804,34 +982,46 @@ class MatchLogger:
             if isinstance(sudden_death, dict) and sudden_death.get('enabled') is not False
             else None
         )
+        grid_meta = {
+            'width': grid.width,
+            'height': grid.height,
+            'obstacles': [dict(o) for o in grid.obstacles],
+        }
+        if template:
+            grid_meta['template'] = template
+        if symmetry:
+            grid_meta['symmetry'] = symmetry
+
+        metadata = {
+            'engineVersion': engine_version or DEFAULT_ENGINE_VERSION,
+            'matchId': self.match_id,
+            'date': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'),
+            'maxRounds': max_rounds,
+            'suddenDeath': sudden_death_meta,
+            'grid': grid_meta,
+            'bots': [
+                {
+                    'id': b['id'],
+                    'name': b['name'],
+                    'class': b['class'],
+                    'maxHp': b['maxHp'],
+                    'range': b['range'],
+                    'damage': b['damage'],
+                    'maxAp': b['maxAp'],
+                    **({'maxMp': b['maxMp']} if b.get('maxMp') is not None else {}),
+                    'initialPosition': (
+                        dict(b['position']) if b.get('position') else None
+                    ),
+                    'initialDirection': b.get('direction', 'EAST'),
+                }
+                for b in bots
+            ],
+        }
+        if map_seed is not None:
+            metadata['mapSeed'] = map_seed
+
         self.log = {
-            'metadata': {
-                'matchId': self.match_id,
-                'date': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'),
-                'maxRounds': max_rounds,
-                'suddenDeath': sudden_death_meta,
-                'grid': {
-                    'width': grid.width,
-                    'height': grid.height,
-                    'obstacles': [dict(o) for o in grid.obstacles],
-                },
-                'bots': [
-                    {
-                        'id': b['id'],
-                        'name': b['name'],
-                        'class': b['class'],
-                        'maxHp': b['maxHp'],
-                        'range': b['range'],
-                        'damage': b['damage'],
-                        'maxAp': b['maxAp'],
-                        'initialPosition': (
-                            dict(b['position']) if b.get('position') else None
-                        ),
-                        'initialDirection': b.get('direction', 'EAST'),
-                    }
-                    for b in bots
-                ],
-            },
+            'metadata': metadata,
             'rounds': [],
             'result': None,
         }
@@ -888,6 +1078,9 @@ class MatchLogger:
                     'id': b['id'],
                     'hp': b['hp'],
                     'ap': b['ap'],
+                    **({'maxAp': b['maxAp']} if b.get('maxAp') is not None else {}),
+                    **({'mp': b['mp']} if b.get('mp') is not None else {}),
+                    **({'maxMp': b['maxMp']} if b.get('maxMp') is not None else {}),
                     'position': dict(b['position']) if b.get('position') else None,
                     'direction': b.get('direction', 'EAST'),
                     'isAlive': b.get('isAlive', True),
