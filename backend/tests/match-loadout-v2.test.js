@@ -15,6 +15,7 @@ import {
 import { createMatchLoadoutHandler } from '../services/matchLoadoutHandler.js';
 import { createMatchOrchestrator } from '../services/matchOrchestrator.js';
 import { buildMatchStateSnapshot } from '../services/matchSocketHandler.js';
+import { createMatchmakingQueue } from '../services/matchmakingQueue.js';
 import {
   buildMatchFoundPayload,
   createMatchmakingService,
@@ -385,21 +386,27 @@ describe('Lot 1 v2.0 - Issue #149 : Phase pré-match LOADOUT', () => {
     assert.equal(payload.map.template, 'corridors');
 
     const created = [];
-    const queue = {
-      list: () => [
-        { playerId: 1, eloRank: 1000, classId: 1, className: 'Guerrier' },
-        { playerId: 2, eloRank: 1010, classId: 4, className: 'Technomancien' },
-      ],
-      removeMany: () => [
-        { playerId: 1, eloRank: 1000, classId: 1, className: 'Guerrier' },
-        { playerId: 2, eloRank: 1010, classId: 4, className: 'Technomancien' },
-      ],
-      has: () => true,
-      enqueue: () => {},
-    };
+    const queue = createMatchmakingQueue({ now: () => 100000 });
+    queue.enqueue({
+      playerId: 1,
+      username: 'Alpha',
+      eloRank: 1000,
+      classId: 1,
+      className: 'Guerrier',
+      socketId: 's1',
+    });
+    queue.enqueue({
+      playerId: 2,
+      username: 'Beta',
+      eloRank: 1010,
+      classId: 4,
+      className: 'Technomancien',
+      socketId: 's2',
+    });
     const mm = createMatchmakingService({
       queue,
       engineVersion: '2.0.0',
+      now: () => 100000,
       matchRepository: {
         async createMatch(params) {
           created.push(params);
@@ -412,6 +419,7 @@ describe('Lot 1 v2.0 - Issue #149 : Phase pré-match LOADOUT', () => {
       },
     });
     await mm.tryPair();
+    assert.equal(queue.size(), 0);
     assert.equal(created.length, 1);
     assert.equal(created[0].status, 'LOADOUT');
     assert.equal(created[0].engineVersion, '2.0.0');
