@@ -3,7 +3,16 @@
 import io
 import sys
 
-from .engine import CombatLoop, Grid, MatchLogger, normalize_sudden_death_config
+from .engine import (
+    CombatLoop,
+    DEFAULT_ENGINE_VERSION,
+    Grid,
+    MAX_ACTIONS_PER_TURN,
+    MatchLogger,
+    is_v2_engine,
+    normalize_sudden_death_config,
+)
+from .map_generator import V2_MAP_LIMITS, generate_v2_map
 
 SAFE_BUILTINS = {
     'abs': abs,
@@ -59,7 +68,7 @@ class BotView(dict):
 
 def _build_bot_view(bot):
     pos = bot.get('position') or {}
-    return BotView(
+    view_data = dict(
         id=bot['id'],
         name=bot['name'],
         hp=bot['hp'],
@@ -76,6 +85,11 @@ def _build_bot_view(bot):
         shieldActive=bool(bot.get('shieldActive', False)),
         **{'class': bot.get('class')},
     )
+    if bot.get('mp') is not None:
+        view_data['mp'] = bot['mp']
+    if bot.get('maxMp') is not None:
+        view_data['maxMp'] = bot['maxMp']
+    return BotView(**view_data)
 
 
 def _extract_position(target):
@@ -109,6 +123,11 @@ class GameContext:
         self.sudden_death_active = bool(sudden_death_active)
         self.self = _build_bot_view(self_bot)
         self.me = self.self
+        self.enemy = (
+            _build_bot_view(opponent_bot)
+            if opponent_bot and opponent_bot.get('isAlive', True)
+            else None
+        )
         self._queued_action = None
 
     def nearest_enemy(self):
@@ -235,9 +254,10 @@ def compile_bot_script(code):
     return on_tick, None
 
 
-def _bot_states_snapshot(bot1, bot2):
-    return [
-        {
+def _bot_states_snapshot(bot1, bot2, is_v2=False):
+    states = []
+    for b in (bot1, bot2):
+        entry = {
             'id': b['id'],
             'hp': b['hp'],
             'ap': b['ap'],
@@ -246,8 +266,12 @@ def _bot_states_snapshot(bot1, bot2):
             'isAlive': b.get('isAlive', True),
             'shieldActive': bool(b.get('shieldActive', False)),
         }
-        for b in (bot1, bot2)
-    ]
+        if is_v2:
+            entry['maxAp'] = b.get('maxAp')
+            entry['mp'] = b.get('mp')
+            entry['maxMp'] = b.get('maxMp')
+        states.append(entry)
+    return states
 
 
 def _normalize_action(returned, queued):
@@ -264,11 +288,32 @@ def run_match(payload):
     if not isinstance(payload, dict):
         raise ValueError('Payload de match invalide')
 
-    grid_opts = payload.get('gridOptions') or {}
+    engine_version = payload.get('engineVersion') or DEFAULT_ENGINE_VERSION
+    is_v2 = is_v2_engine(engine_version)
+    map_seed = payload.get('mapSeed')
+
+    grid_opts = dict(payload.get('gridOptions') or {})
+    if (
+        is_v2
+        and not isinstance(grid_opts.get('obstacles'), list)
+        and (
+            grid_opts.get('template')
+            or map_seed is not None
+            or grid_opts.get('mapSeed') is not None
+        )
+    ):
+        grid_opts = generate_v2_map(
+            width=grid_opts.get('width', V2_MAP_LIMITS['defaultWidth']),
+            height=grid_opts.get('height', V2_MAP_LIMITS['defaultHeight']),
+            template=grid_opts.get('template') or 'central_pillars',
+            map_seed=grid_opts.get('mapSeed', map_seed if map_seed is not None else 1),
+        )
+
     grid = Grid(
-        width=grid_opts.get('width', 10),
-        height=grid_opts.get('height', 6),
+        width=grid_opts.get('width', V2_MAP_LIMITS['defaultWidth'] if is_v2 else 10),
+        height=grid_opts.get('height', V2_MAP_LIMITS['defaultHeight'] if is_v2 else 6),
         obstacles=grid_opts.get('obstacles') or [],
+        spawns=grid_opts.get('spawns'),
     )
 
     bot1 = dict(payload.get('bot1') or {'id': 'bot1', 'name': 'Bot 1', 'class': 'Guerrier'})
@@ -278,17 +323,22 @@ def run_match(payload):
 
     max_rounds = payload.get('maxRounds') or 50
     match_id = payload.get('matchId')
-    sudden_death_config = normalize_sudden_death_config(payload.get('suddenDeath'))
+    raw_sd = payload.get('suddenDeath')
+    if raw_sd is None and is_v2:
+        raw_sd = {'startRound': 20}
+    sudden_death_config = normalize_sudden_death_config(raw_sd)
 
     combat = CombatLoop(
         grid=grid,
         bot1=bot1,
         bot2=bot2,
         max_rounds=max_rounds,
+        engine_version=engine_version,
         sudden_death=sudden_death_config,
     )
     combat.init_combat()
 
+    resolved_seed = grid_opts.get('mapSeed', map_seed)
     logger = MatchLogger(match_id=match_id)
     logger.start_match(
         match_id=match_id,
@@ -296,12 +346,18 @@ def run_match(payload):
         bots=[bot1, bot2],
         max_rounds=max_rounds,
         sudden_death=sudden_death_config,
+        engine_version=engine_version,
+        map_seed=resolved_seed,
+        template=grid_opts.get('template'),
+        symmetry=grid_opts.get('symmetry'),
     )
 
     fn1, err1 = compile_bot_script(payload.get('code1', ''))
     fn2, err2 = compile_bot_script(payload.get('code2', ''))
 
     last_logged_env_round = 0
+    last_turn_key = ''
+    actions_in_turn = 0
 
     while not combat.is_game_over() and combat.round_number <= max_rounds:
         round_number = combat.round_number
@@ -315,6 +371,25 @@ def run_match(payload):
                 break
 
         active_bot = combat.active_bot
+        turn_key = '{0}:{1}'.format(round_number, active_bot['id'])
+        if turn_key != last_turn_key:
+            last_turn_key = turn_key
+            actions_in_turn = 0
+
+        if is_v2 and actions_in_turn >= MAX_ACTIONS_PER_TURN:
+            active_bot['ap'] = 0
+            active_bot['mp'] = 0
+            combat.next_turn()
+            logger.log_turn(
+                bot_id=active_bot['id'],
+                action={'type': 'PASS'},
+                result={'success': False, 'reason': 'MAX_ACTIONS_REACHED'},
+                events=[{'type': 'TURN_PASSED', 'botId': active_bot['id']}],
+                bot_states=_bot_states_snapshot(bot1, bot2, is_v2=is_v2),
+            )
+            continue
+
+        actions_in_turn += 1
         is_bot1 = active_bot['id'] == bot1['id']
         decision_fn = fn1 if is_bot1 else fn2
         compile_err = err1 if is_bot1 else err2
@@ -457,6 +532,8 @@ def run_match(payload):
             # Évite toute boucle infinie si le bot demande une action illégale
             if not combat.is_game_over():
                 active_bot['ap'] = 0
+                if is_v2:
+                    active_bot['mp'] = 0
                 combat.next_turn()
 
         logger.log_turn(
@@ -464,7 +541,7 @@ def run_match(payload):
             action=action,
             result=result,
             events=events,
-            bot_states=_bot_states_snapshot(bot1, bot2),
+            bot_states=_bot_states_snapshot(bot1, bot2, is_v2=is_v2),
         )
 
     finish_reason = combat.finish_reason or (
@@ -473,7 +550,7 @@ def run_match(payload):
     logger.end_match(
         winner_id=combat.winner['id'] if combat.winner else None,
         reason=finish_reason,
-        final_bots=_bot_states_snapshot(bot1, bot2),
+        final_bots=_bot_states_snapshot(bot1, bot2, is_v2=is_v2),
     )
 
     winner_summary = None

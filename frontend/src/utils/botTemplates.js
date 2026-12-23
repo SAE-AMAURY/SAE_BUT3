@@ -106,6 +106,12 @@ export const BOT_API_REFERENCE = [
         description: 'Alias de game.me.',
       },
       {
+        name: 'enemy',
+        signature: 'game.enemy',
+        description:
+          "Bot ennemi (alias de nearest_enemy()), ou None s'il est éliminé.",
+      },
+      {
         name: 'round_number',
         signature: 'game.round_number',
         description: 'Numéro du round en cours.',
