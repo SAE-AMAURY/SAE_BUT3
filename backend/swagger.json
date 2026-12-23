@@ -1176,6 +1176,74 @@
         "responses": { "200": { "description": "Préférence mise à jour" } }
       }
     },
+    "/api/cosmetics/catalog": {
+      "get": {
+        "summary": "Catalogue cosmétique (garantie zéro impact gameplay)",
+        "responses": { "200": { "description": "Catalogue des cosmétiques" } }
+      }
+    },
+    "/api/cosmetics/inventory": {
+      "get": {
+        "summary": "Inventaire et cosmétiques équipés du joueur",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Inventaire et loadout" } }
+      }
+    },
+    "/api/cosmetics/equip": {
+      "post": {
+        "summary": "Équiper un objet cosmétique possédé",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Équipé" }, "403": { "description": "Non possédé" } }
+      }
+    },
+    "/api/shop/checkout": {
+      "post": {
+        "summary": "Créer une commande boutique (prix vérifié côté serveur)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "201": { "description": "Commande créée" } }
+      }
+    },
+    "/api/shop/webhook": {
+      "post": {
+        "summary": "Webhook paiement sécurisé HMAC-SHA256 avec idempotence",
+        "responses": { "200": { "description": "Événement traité" }, "401": { "description": "Signature invalide" } }
+      }
+    },
+    "/api/classrooms": {
+      "post": {
+        "summary": "Créer un espace classe privé B2B",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "201": { "description": "Salle créée" } }
+      }
+    },
+    "/api/classrooms/join": {
+      "post": {
+        "summary": "Rejoindre une classe privée via code d'invitation",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Étudiant inscrit" } }
+      }
+    },
+    "/api/classrooms/{id}/assignments": {
+      "post": {
+        "summary": "Créer un défi hebdomadaire (enseignant uniquement)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "201": { "description": "Défi créé" } }
+      }
+    },
+    "/api/classrooms/{id}/progress": {
+      "get": {
+        "summary": "Suivi de progression des étudiants (enseignant uniquement)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Progression agrégée" } }
+      }
+    },
+    "/api/classrooms/{id}/projector": {
+      "get": {
+        "summary": "Vue tournoi vidéoprojecteur sans données privées",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Vue vidéoprojecteur" } }
+      }
+    },
     "/auth/refresh": {
       "post": {
         "summary": "Renouveler la session via rotation du refresh token",
