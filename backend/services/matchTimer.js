@@ -6,6 +6,9 @@ export const TIMER_PHASES = Object.freeze({
   INTERMISSION: 'INTERMISSION',
 });
 
+export const LOADOUT_TIMER_PHASE = 'LOADOUT';
+export const DEFAULT_LOADOUT_DURATION_SEC = 30;
+
 export const DEFAULT_MATCH_TIMER_CONFIG = Object.freeze({
   codingSeconds: 120,
   adaptationSeconds: 60,
@@ -81,6 +84,16 @@ export function resolveMatchTimerConfig(env = process.env, overrides = {}) {
 }
 
 /**
+ * Résout la durée de la phase pré-match LOADOUT (défaut 30 s, v2-contracts.md §5.5).
+ */
+export function resolveLoadoutDurationSec(env = process.env, overrides = {}) {
+  return resolveFirstPositiveInt(
+    [overrides?.loadoutSeconds, env?.MATCH_LOADOUT_DURATION_SEC],
+    DEFAULT_LOADOUT_DURATION_SEC
+  );
+}
+
+/**
  * Retourne la durée configurée en secondes pour une phase donnée.
  */
 export function getDurationForPhase(
@@ -88,6 +101,8 @@ export function getDurationForPhase(
   config = DEFAULT_MATCH_TIMER_CONFIG
 ) {
   switch (phase) {
+    case LOADOUT_TIMER_PHASE:
+      return config?.loadoutSeconds ?? DEFAULT_LOADOUT_DURATION_SEC;
     case TIMER_PHASES.CODING:
       return config.codingSeconds;
     case TIMER_PHASES.ADAPTATION:
@@ -110,6 +125,7 @@ export function createMatchTimerManager({
   now = () => Date.now(),
 } = {}) {
   const resolvedConfig = resolveMatchTimerConfig(env, config);
+  const loadoutSeconds = resolveLoadoutDurationSec(env, config);
   const timers = new Map();
 
   function emitTick(state) {
@@ -185,7 +201,10 @@ export function createMatchTimerManager({
       throw new Error('Numéro de round invalide pour le timer.');
     }
 
-    if (!Object.values(TIMER_PHASES).includes(phase)) {
+    if (
+      phase !== LOADOUT_TIMER_PHASE &&
+      !Object.values(TIMER_PHASES).includes(phase)
+    ) {
       throw new Error(`Phase de timer inconnue : ${phase}`);
     }
 
@@ -196,6 +215,8 @@ export function createMatchTimerManager({
         throw new Error('Durée de phase invalide pour le timer.');
       }
       totalSeconds = parsedDuration;
+    } else if (phase === LOADOUT_TIMER_PHASE) {
+      totalSeconds = loadoutSeconds;
     } else {
       totalSeconds = getDurationForPhase(phase, resolvedConfig);
     }
@@ -328,6 +349,10 @@ export function createMatchTimerManager({
     return { ...resolvedConfig };
   }
 
+  function getLoadoutDurationSec() {
+    return loadoutSeconds;
+  }
+
   return {
     startPhase,
     stopTimer,
@@ -335,5 +360,6 @@ export function createMatchTimerManager({
     hasActiveTimer,
     stopAll,
     getConfig,
+    getLoadoutDurationSec,
   };
 }

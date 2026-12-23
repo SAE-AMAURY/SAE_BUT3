@@ -234,6 +234,83 @@ def generate_v2_map(
                 removed = obstacles.pop()
                 obstacle_keys.discard((removed['x'], removed['y']))
 
+    free_pairs = []
+    free_seen = set()
+    for y in range(height):
+        for x in range(width):
+            p = {'x': x, 'y': y}
+            k1 = (x, y)
+            if k1 in free_seen:
+                continue
+            sym = _get_central_symmetric_point(p, width, height)
+            k2 = (sym['x'], sym['y'])
+            free_seen.add(k1)
+            free_seen.add(k2)
+            if (
+                k1 in protected_keys
+                or k2 in protected_keys
+                or k1 in obstacle_keys
+                or k2 in obstacle_keys
+            ):
+                continue
+            if k1 != k2:
+                free_pairs.append([p, sym])
+
+    _shuffle_with_rng(free_pairs, rng)
+
+    used_dynamic_keys = set()
+    portals = []
+    if template != 'open_arena':
+        for pair in free_pairs:
+            p_a, p_b = pair
+            dist = abs(p_a['x'] - p_b['x']) + abs(p_a['y'] - p_b['y'])
+            if dist >= 4:
+                used_dynamic_keys.add((p_a['x'], p_a['y']))
+                used_dynamic_keys.add((p_b['x'], p_b['y']))
+                portals.extend(
+                    [
+                        {
+                            'id': 'portal_a1',
+                            'pairId': 'portal_a',
+                            'x': p_a['x'],
+                            'y': p_a['y'],
+                            'linkedPortalId': 'portal_a2',
+                            'cooldownTurns': 2,
+                        },
+                        {
+                            'id': 'portal_a2',
+                            'pairId': 'portal_a',
+                            'x': p_b['x'],
+                            'y': p_b['y'],
+                            'linkedPortalId': 'portal_a1',
+                            'cooldownTurns': 2,
+                        },
+                    ]
+                )
+                break
+
+    tactical_tiles = []
+    tile_types = ('HIGH_GROUND', 'HAZARD')
+    type_idx = 0
+    for pair in free_pairs:
+        if type_idx >= len(tile_types):
+            break
+        p_a, p_b = pair
+        k_a = (p_a['x'], p_a['y'])
+        k_b = (p_b['x'], p_b['y'])
+        if k_a in used_dynamic_keys or k_b in used_dynamic_keys:
+            continue
+        tile_type = tile_types[type_idx]
+        type_idx += 1
+        used_dynamic_keys.add(k_a)
+        used_dynamic_keys.add(k_b)
+        tactical_tiles.extend(
+            [
+                {'x': p_a['x'], 'y': p_a['y'], 'type': tile_type},
+                {'x': p_b['x'], 'y': p_b['y'], 'type': tile_type},
+            ]
+        )
+
     return {
         'width': width,
         'height': height,
@@ -245,6 +322,6 @@ def generate_v2_map(
             'p1': dict(spawns['p1']),
             'p2': dict(spawns['p2']),
         },
-        'portals': [],
-        'tacticalTiles': [],
+        'portals': portals,
+        'tacticalTiles': _sort_obstacles(tactical_tiles),
     }

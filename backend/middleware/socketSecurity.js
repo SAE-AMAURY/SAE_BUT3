@@ -22,6 +22,7 @@ export const DEFAULT_SOCKET_PAYLOAD_LIMITS = Object.freeze({
   'queue:leave': 512,
   'match:ready': 1024,
   'match:reconnect': 1024,
+  'match:select_loadout': 1024,
   'round:submit_code': 64 * 1024,
   default: 4096,
 });
@@ -36,6 +37,7 @@ export const DEFAULT_SOCKET_RATE_LIMITS = Object.freeze({
     'queue:leave': 10,
     'match:ready': 10,
     'match:reconnect': 10,
+    'match:select_loadout': 10,
     'round:submit_code': 10,
   }),
 });

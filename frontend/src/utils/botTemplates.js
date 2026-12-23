@@ -169,6 +169,36 @@ export const BOT_API_REFERENCE = [
         description:
           'Liste des pièges (TRAP) et leurres (DECOY) présents sur la grille.',
       },
+      {
+        name: 'get_pickups',
+        signature: 'game.get_pickups()',
+        description:
+          'Liste des drops actifs ramassables (HEAL_ORB, ENERGY_BOOST, POWER_CELL, SHIELD_ORB).',
+      },
+      {
+        name: 'get_upcoming_drops',
+        signature: 'game.get_upcoming_drops()',
+        description:
+          'Liste des drops télégraphés annoncés pour les prochains rounds.',
+      },
+      {
+        name: 'get_portals',
+        signature: 'game.get_portals()',
+        description:
+          'Liste des portails liés de la carte et de leur cooldown restant.',
+      },
+      {
+        name: 'get_tactical_tiles',
+        signature: 'game.get_tactical_tiles()',
+        description:
+          'Liste des cases tactiques spéciales (HIGH_GROUND, HAZARD).',
+      },
+      {
+        name: 'get_map_events',
+        signature: 'game.get_map_events()',
+        description:
+          'Agrégat complet des drops actifs/annoncés, portails, cases tactiques et entités.',
+      },
     ],
   },
   {

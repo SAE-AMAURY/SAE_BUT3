@@ -8,6 +8,7 @@ import {
   SOCKET_SECURITY_ERROR_CODES,
 } from '../middleware/socketSecurity.js';
 import { buildMatchFoundPayload } from './matchmakingService.js';
+import { isV2Engine } from './engine/CombatLoop.js';
 
 export const DEFAULT_READY_TIMEOUT_MS = 10000;
 
@@ -31,7 +32,7 @@ export function buildMatchStateSnapshot(session, playerId) {
   const p2Id = session?.player2?.playerId;
   const opponentId = safePlayerId === p1Id ? p2Id : p1Id;
 
-  return {
+  const snapshot = {
     matchId: session.matchId,
     status: session.status,
     currentRound: session.currentRound,
@@ -44,6 +45,20 @@ export function buildMatchStateSnapshot(session, playerId) {
     opponentLocked: Boolean(session.lockedByPlayer?.[opponentId]),
     lastCode: session.lastCodeByPlayer?.[safePlayerId] ?? null,
   };
+
+  if (isV2Engine(session?.engineVersion) || session?.status === 'LOADOUT') {
+    snapshot.engineVersion = session.engineVersion ?? '2.0.0';
+    snapshot.loadoutLocked = Boolean(
+      session.loadoutLockedByPlayer?.[safePlayerId]
+    );
+    snapshot.opponentLoadoutLocked = Boolean(
+      session.loadoutLockedByPlayer?.[opponentId]
+    );
+    const yourLoadout = session.loadoutByPlayer?.[safePlayerId];
+    snapshot.yourLoadout = Array.isArray(yourLoadout) ? [...yourLoadout] : [];
+  }
+
+  return snapshot;
 }
 
 /**
@@ -158,6 +173,7 @@ export function createMatchSocketHandler({
       player1,
       player2,
       map,
+      engineVersion: match.engine_version ?? '1.0.0',
       status: match.status ?? 'CODING',
       currentRound: Number(match.current_round ?? 1),
       scores: {
@@ -167,6 +183,11 @@ export function createMatchSocketHandler({
       phaseEndsAt: null,
       lockedByPlayer: { [p1Id]: false, [p2Id]: false },
       lastCodeByPlayer: { [p1Id]: null, [p2Id]: null },
+      loadoutLockedByPlayer: { [p1Id]: false, [p2Id]: false },
+      loadoutByPlayer: {
+        [p1Id]: Array.isArray(match.p1_loadout) ? [...match.p1_loadout] : [],
+        [p2Id]: Array.isArray(match.p2_loadout) ? [...match.p2_loadout] : [],
+      },
       readyPlayers: new Set(),
       started: false,
       readyTimer: null,
@@ -331,6 +352,21 @@ export function createMatchSocketHandler({
       session.lastCodeByPlayer = {
         ...session.lastCodeByPlayer,
         ...patch.lastCodeByPlayer,
+      };
+    }
+    if (
+      patch.loadoutLockedByPlayer &&
+      typeof patch.loadoutLockedByPlayer === 'object'
+    ) {
+      session.loadoutLockedByPlayer = {
+        ...session.loadoutLockedByPlayer,
+        ...patch.loadoutLockedByPlayer,
+      };
+    }
+    if (patch.loadoutByPlayer && typeof patch.loadoutByPlayer === 'object') {
+      session.loadoutByPlayer = {
+        ...session.loadoutByPlayer,
+        ...patch.loadoutByPlayer,
       };
     }
 

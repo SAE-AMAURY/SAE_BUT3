@@ -2,8 +2,10 @@ import { pool } from '../db/pool.js';
 import {
   simulateMatch,
   DEFAULT_CLASSES,
+  ARCHETYPES_V2,
   ACTION_COSTS,
   hasLineOfSight,
+  isV2Engine,
 } from './engine/index.js';
 
 export const MAX_CODE_LENGTH = 50000;
@@ -240,19 +242,56 @@ export function normalizeSimulationPayload(rawBody) {
         );
       }
     }
-    return { code, name, classId, className };
+    let loadout = null;
+    if (Array.isArray(input?.loadout)) {
+      loadout = input.loadout
+        .filter((s) => typeof s === 'string' && s.trim())
+        .map((s) => s.trim().toLowerCase());
+    }
+    return {
+      code,
+      name,
+      classId,
+      className,
+      ...(loadout ? { loadout } : {}),
+    };
   };
+
+  const gridOptions = {
+    width: gridWidth,
+    height: gridHeight,
+    obstacles,
+  };
+  if (typeof opts.template === 'string' && opts.template.trim()) {
+    gridOptions.template = opts.template.trim();
+  }
+  if (opts.spawns && typeof opts.spawns === 'object') {
+    gridOptions.spawns = opts.spawns;
+  }
+  if (Array.isArray(opts.portals)) {
+    gridOptions.portals = opts.portals;
+  }
+  if (Array.isArray(opts.tacticalTiles)) {
+    gridOptions.tacticalTiles = opts.tacticalTiles;
+  }
+
+  const rawEngineVersion = rawBody.engineVersion ?? opts.engineVersion ?? null;
+  const engineVersion =
+    typeof rawEngineVersion === 'string' && rawEngineVersion.trim()
+      ? rawEngineVersion.trim()
+      : null;
+  const rawMapSeed = rawBody.mapSeed ?? opts.mapSeed ?? null;
+  const mapSeed =
+    rawMapSeed !== null && rawMapSeed !== undefined ? rawMapSeed : null;
 
   return {
     bot1: extractBotConfig(bot1Input, 'bot1', 'Bot 1'),
     bot2: extractBotConfig(bot2Input, 'bot2', 'Bot 2'),
-    gridOptions: {
-      width: gridWidth,
-      height: gridHeight,
-      obstacles,
-    },
+    gridOptions,
     maxRounds,
     matchId,
+    ...(engineVersion ? { engineVersion } : {}),
+    ...(mapSeed !== null ? { mapSeed } : {}),
   };
 }
 
@@ -477,8 +516,8 @@ export function createDecisionFn(strategy = 'AGGRESSIVE') {
   };
 }
 
-function mapClassRow(row) {
-  return {
+function mapClassRow(row, v2 = false) {
+  const mapped = {
     name: row.name,
     maxHp: row.base_health,
     hp: row.base_health,
@@ -486,10 +525,33 @@ function mapClassRow(row) {
     damage: row.base_damage,
     maxAp: row.base_action_points ?? (row.name === 'Tank' ? 2 : 3),
   };
+  if (v2) {
+    const arch = ARCHETYPES_V2[row.name];
+    mapped.maxAp = row.base_action_points ?? arch?.baseAp ?? 6;
+    mapped.maxMp = row.base_movement_points ?? arch?.baseMp ?? 3;
+  }
+  return mapped;
 }
 
-function findDefaultClass(className) {
+function findDefaultClass(className, v2 = false) {
   const lower = className.toLowerCase();
+  if (v2) {
+    const v2Key = Object.keys(ARCHETYPES_V2).find(
+      (k) => k.toLowerCase() === lower
+    );
+    if (v2Key) {
+      const arch = ARCHETYPES_V2[v2Key];
+      return {
+        name: arch.name,
+        maxHp: arch.baseHealth,
+        hp: arch.baseHealth,
+        range: arch.baseRange,
+        damage: arch.baseDamage,
+        maxAp: arch.baseAp,
+        maxMp: arch.baseMp,
+      };
+    }
+  }
   const key = Object.keys(DEFAULT_CLASSES).find(
     (k) => k.toLowerCase() === lower
   );
@@ -510,10 +572,19 @@ function findDefaultClass(className) {
 /**
  * Résout les statistiques d'une classe via PostgreSQL ou les classes de base.
  */
-export async function resolveBotClass(db, { classId, className }) {
+export async function resolveBotClass(
+  db,
+  { classId, className },
+  engineVersion = null
+) {
+  const v2 = isV2Engine(engineVersion);
+  const cols = v2
+    ? 'class_id, name, base_health, base_range, base_damage, base_action_points, base_movement_points'
+    : 'class_id, name, base_health, base_range, base_damage, base_action_points';
+
   if (classId !== null && classId !== undefined) {
     const result = await db.query(
-      `SELECT class_id, name, base_health, base_range, base_damage, base_action_points
+      `SELECT ${cols}
        FROM class
        WHERE class_id = $1`,
       [classId]
@@ -521,17 +592,17 @@ export async function resolveBotClass(db, { classId, className }) {
     if (result.rows.length === 0) {
       throw new SimulationError(404, 'Classe introuvable.');
     }
-    return mapClassRow(result.rows[0]);
+    return mapClassRow(result.rows[0], v2);
   }
 
   if (className) {
-    const defaultStats = findDefaultClass(className);
+    const defaultStats = findDefaultClass(className, v2);
     if (defaultStats) {
       return defaultStats;
     }
 
     const result = await db.query(
-      `SELECT class_id, name, base_health, base_range, base_damage, base_action_points
+      `SELECT ${cols}
        FROM class
        WHERE LOWER(name) = LOWER($1)`,
       [className]
@@ -539,10 +610,10 @@ export async function resolveBotClass(db, { classId, className }) {
     if (result.rows.length === 0) {
       throw new SimulationError(404, 'Classe introuvable.');
     }
-    return mapClassRow(result.rows[0]);
+    return mapClassRow(result.rows[0], v2);
   }
 
-  return findDefaultClass('Guerrier');
+  return findDefaultClass('Guerrier', v2);
 }
 
 async function runWithTimeout(taskPromise, timeoutMs) {
@@ -581,9 +652,10 @@ export function createSimulationService({
     async runSimulation(rawPayload) {
       const normalized = normalizeSimulationPayload(rawPayload);
 
+      const engineVersion = normalized.engineVersion ?? null;
       const [classStats1, classStats2] = await Promise.all([
-        resolveBotClass(db, normalized.bot1),
-        resolveBotClass(db, normalized.bot2),
+        resolveBotClass(db, normalized.bot1, engineVersion),
+        resolveBotClass(db, normalized.bot2, engineVersion),
       ]);
 
       const bot1 = {
@@ -595,6 +667,12 @@ export function createSimulationService({
         range: classStats1.range,
         damage: classStats1.damage,
         maxAp: classStats1.maxAp,
+        ...(classStats1.maxMp !== undefined
+          ? { maxMp: classStats1.maxMp }
+          : {}),
+        ...(normalized.bot1.loadout
+          ? { loadout: normalized.bot1.loadout }
+          : {}),
       };
 
       const bot2 = {
@@ -606,10 +684,22 @@ export function createSimulationService({
         range: classStats2.range,
         damage: classStats2.damage,
         maxAp: classStats2.maxAp,
+        ...(classStats2.maxMp !== undefined
+          ? { maxMp: classStats2.maxMp }
+          : {}),
+        ...(normalized.bot2.loadout
+          ? { loadout: normalized.bot2.loadout }
+          : {}),
       };
 
       let result;
       let mode;
+      const v2Extras = {
+        ...(engineVersion ? { engineVersion } : {}),
+        ...(normalized.mapSeed !== undefined
+          ? { mapSeed: normalized.mapSeed }
+          : {}),
+      };
 
       if (typeof sandboxRunner === 'function') {
         mode = 'sandbox';
@@ -623,6 +713,7 @@ export function createSimulationService({
               gridOptions: normalized.gridOptions,
               matchId: normalized.matchId,
               maxRounds: normalized.maxRounds,
+              ...v2Extras,
             })
           ),
           timeoutMs
@@ -645,6 +736,7 @@ export function createSimulationService({
               maxRounds: normalized.maxRounds,
               decisionFn1,
               decisionFn2,
+              ...v2Extras,
             })
           ),
           timeoutMs

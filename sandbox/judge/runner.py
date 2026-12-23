@@ -120,10 +120,14 @@ class GameContext:
         round_number,
         safe_zone=None,
         sudden_death_active=False,
+        active_drops=None,
+        upcoming_drops=None,
     ):
         self._raw_self = self_bot
         self._raw_opponent = opponent_bot
         self._grid = grid
+        self._active_drops = active_drops or []
+        self._upcoming_drops = upcoming_drops or []
         self.round_number = round_number
         self.safe_zone = dict(safe_zone) if safe_zone else None
         self.sudden_death_active = bool(sudden_death_active)
@@ -164,6 +168,11 @@ class GameContext:
             'grid': self._grid.get_snapshot(),
             'safeZone': dict(self.safe_zone) if self.safe_zone else None,
             'suddenDeathActive': self.sudden_death_active,
+            'activeDrops': self.get_pickups(),
+            'upcomingDrops': self.get_upcoming_drops(),
+            'portals': self.get_portals(),
+            'tacticalTiles': self.get_tactical_tiles(),
+            'boardEntities': self.get_entities(),
         }
 
     def move(self, direction):
@@ -258,6 +267,27 @@ class GameContext:
     def get_entities(self):
         return [dict(e) for e in getattr(self._grid, 'board_entities', [])]
 
+    def get_pickups(self):
+        return [dict(d) for d in self._active_drops]
+
+    def get_upcoming_drops(self):
+        return [dict(d) for d in self._upcoming_drops]
+
+    def get_portals(self):
+        return [dict(p) for p in getattr(self._grid, 'portals', [])]
+
+    def get_tactical_tiles(self):
+        return [dict(t) for t in getattr(self._grid, 'tactical_tiles', [])]
+
+    def get_map_events(self):
+        return {
+            'activeDrops': self.get_pickups(),
+            'upcomingDrops': self.get_upcoming_drops(),
+            'portals': self.get_portals(),
+            'tacticalTiles': self.get_tactical_tiles(),
+            'boardEntities': self.get_entities(),
+        }
+
 
 def compile_bot_script(code):
     """Compile un script joueur et retourne (on_tick_fn, compile_error)."""
@@ -346,6 +376,7 @@ def run_match(payload):
         obstacles=grid_opts.get('obstacles') or [],
         spawns=grid_opts.get('spawns'),
         tactical_tiles=grid_opts.get('tacticalTiles') or [],
+        portals=grid_opts.get('portals') or [],
     )
 
     bot1 = dict(payload.get('bot1') or {'id': 'bot1', 'name': 'Bot 1', 'class': 'Guerrier'})
@@ -360,6 +391,7 @@ def run_match(payload):
         raw_sd = {'startRound': 20}
     sudden_death_config = normalize_sudden_death_config(raw_sd)
 
+    resolved_seed = grid_opts.get('mapSeed', map_seed)
     combat = CombatLoop(
         grid=grid,
         bot1=bot1,
@@ -367,10 +399,10 @@ def run_match(payload):
         max_rounds=max_rounds,
         engine_version=engine_version,
         sudden_death=sudden_death_config,
+        map_seed=resolved_seed,
     )
     combat.init_combat()
 
-    resolved_seed = grid_opts.get('mapSeed', map_seed)
     logger = MatchLogger(match_id=match_id)
     logger.start_match(
         match_id=match_id,
@@ -445,6 +477,8 @@ def run_match(payload):
                     sudden_death_config['enabled']
                     and round_number >= sudden_death_config['startRound']
                 ),
+                active_drops=combat.active_drops,
+                upcoming_drops=combat.upcoming_drops,
             )
             captured_out = io.StringIO()
             old_stdout = sys.stdout

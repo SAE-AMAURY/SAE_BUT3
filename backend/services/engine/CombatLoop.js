@@ -11,14 +11,25 @@ import {
   getClassSpells,
   getSpellById,
 } from './spells.js';
+import { createSeededRng, hashSeed } from './prng.js';
 
 /**
  * Boucle de combat tour par tour du jeu CodeArena.
- * Issue #30 / #146 / #147 / #148 : PA/PM, sorts avancés, statuts et collisions.
+ * Issue #30 / #146 / #147 / #148 / #151 : PA/PM, sorts, drops et portails.
  */
 export const DEFAULT_ENGINE_VERSION = '1.0.0';
 export const ENGINE_VERSION_V2 = '2.0.0';
 export const MAX_ACTIONS_PER_TURN = 12;
+export const DROP_FIRST_ROUND = 3;
+export const DROP_SPAWN_INTERVAL = 4;
+export const DROP_TELEGRAPH_ROUNDS = 2;
+export const DROP_HEAL_AMOUNT = 25;
+export const DROP_TYPES = Object.freeze([
+  'HEAL_ORB',
+  'ENERGY_BOOST',
+  'POWER_CELL',
+  'SHIELD_ORB',
+]);
 
 export function isV2Engine(engineVersion = DEFAULT_ENGINE_VERSION) {
   return (
@@ -119,6 +130,7 @@ export class CombatLoop {
     maxMp = 3,
     engineVersion = DEFAULT_ENGINE_VERSION,
     suddenDeath = undefined,
+    mapSeed = null,
   } = {}) {
     this.grid = grid;
     this.bot1 = bot1;
@@ -126,6 +138,7 @@ export class CombatLoop {
     this.maxRounds = maxRounds;
     this.engineVersion = engineVersion || DEFAULT_ENGINE_VERSION;
     this.isV2 = isV2Engine(this.engineVersion);
+    this.mapSeed = mapSeed;
     this.maxAp = this.isV2 && maxAp === 3 ? 6 : maxAp;
     this.maxMp = maxMp;
     this.suddenDeath = normalizeSuddenDeathConfig(
@@ -145,6 +158,10 @@ export class CombatLoop {
     };
     this._lastEnvironmentRound = 0;
     this._entitySeq = 0;
+    this._dropSeq = 0;
+    this._dropRng = createSeededRng(hashSeed(`${this.mapSeed ?? 1}:drops`));
+    this.activeDrops = [];
+    this.upcomingDrops = [];
     this.pendingTransitionEvents = [];
     this.pendingEnvironmentEvents = [];
   }
@@ -163,6 +180,11 @@ export class CombatLoop {
     if (this.grid.boardEntities) {
       this.grid.boardEntities = [];
     }
+    if (Array.isArray(this.grid.portals)) {
+      for (const portal of this.grid.portals) {
+        portal.remainingCooldown = 0;
+      }
+    }
     this.grid.setInitialPositions(this.bot1, this.bot2, spawns);
 
     this.roundNumber = 1;
@@ -179,6 +201,10 @@ export class CombatLoop {
     };
     this._lastEnvironmentRound = 0;
     this._entitySeq = 0;
+    this._dropSeq = 0;
+    this._dropRng = createSeededRng(hashSeed(`${this.mapSeed ?? 1}:drops`));
+    this.activeDrops = [];
+    this.upcomingDrops = [];
     this.pendingTransitionEvents = [];
     this.pendingEnvironmentEvents = [];
     return true;
@@ -214,17 +240,38 @@ export class CombatLoop {
 
     this._lastEnvironmentRound = this.roundNumber;
     const events = this.consumeEnvironmentEvents();
+    const suddenDeathActive =
+      this.suddenDeath.enabled &&
+      this.roundNumber >= this.suddenDeath.startRound;
 
-    if (
-      !this.suddenDeath.enabled ||
-      this.roundNumber < this.suddenDeath.startRound
-    ) {
+    if (this.isV2) {
+      this._tickPortals(events);
+      this._activateDueDrops(events);
+      if (!suddenDeathActive) {
+        this._maybeTelegraphDrops(events);
+      }
+    }
+
+    const v2EnvExtras = () =>
+      this.isV2
+        ? {
+            upcomingDrops: this.upcomingDrops.map((d) => ({ ...d })),
+            activeDrops: this.activeDrops.map((d) => ({ ...d })),
+            portalStates: (this.grid.portals || []).map((p) => ({
+              id: p.id,
+              remainingCooldown: p.remainingCooldown ?? 0,
+            })),
+          }
+        : {};
+
+    if (!suddenDeathActive) {
       return {
         roundNumber: this.roundNumber,
         suddenDeathActive: false,
         obstaclesActive: this.obstaclesActive,
         safeZone: { ...this.safeZone },
         events,
+        ...v2EnvExtras(),
       };
     }
 
@@ -295,7 +342,211 @@ export class CombatLoop {
       obstaclesActive: this.obstaclesActive,
       safeZone: { ...this.safeZone },
       events,
+      ...v2EnvExtras(),
     };
+  }
+
+  _tickPortals(events) {
+    if (!Array.isArray(this.grid.portals)) return;
+    for (const portal of this.grid.portals) {
+      if ((portal.remainingCooldown || 0) > 0) {
+        portal.remainingCooldown -= 1;
+        events.push({
+          type: 'PORTAL_COOLDOWN_TICK',
+          portalId: portal.id,
+          remainingCooldown: portal.remainingCooldown,
+        });
+      }
+    }
+  }
+
+  _activateDueDrops(events) {
+    const remaining = [];
+    for (const drop of this.upcomingDrops) {
+      if (drop.activatesAtRound <= this.roundNumber) {
+        const active = { ...drop, spawnedRound: this.roundNumber };
+        delete active.activatesAtRound;
+        this.activeDrops.push(active);
+        events.push({ type: 'DROP_SPAWNED', drop: { ...active } });
+        const occupant = this.grid.getBotAt(active.x, active.y);
+        if (occupant && occupant.isAlive) {
+          this._checkAndPickupDrop(occupant, events);
+        }
+      } else {
+        remaining.push(drop);
+      }
+    }
+    this.upcomingDrops = remaining;
+  }
+
+  _maybeTelegraphDrops(events) {
+    if (this.roundNumber < DROP_FIRST_ROUND) return;
+    if ((this.roundNumber - DROP_FIRST_ROUND) % DROP_SPAWN_INTERVAL !== 0) {
+      return;
+    }
+
+    const w = this.grid.width;
+    const h = this.grid.height;
+    const blocked = new Set();
+    for (const obs of this.grid.obstacles || []) {
+      blocked.add(`${obs.x},${obs.y}`);
+    }
+    for (const p of this.grid.portals || []) {
+      blocked.add(`${p.x},${p.y}`);
+    }
+    for (const d of this.activeDrops) {
+      blocked.add(`${d.x},${d.y}`);
+    }
+    for (const d of this.upcomingDrops) {
+      blocked.add(`${d.x},${d.y}`);
+    }
+    if (this.grid.spawns) {
+      const { p1, p2 } = this.grid.spawns;
+      if (p1) blocked.add(`${p1.x},${p1.y}`);
+      if (p2) blocked.add(`${p2.x},${p2.y}`);
+    }
+
+    const seen = new Set();
+    const candidates = [];
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < w; x += 1) {
+        const k1 = `${x},${y}`;
+        if (seen.has(k1)) continue;
+        const sx = w - 1 - x;
+        const sy = h - 1 - y;
+        const k2 = `${sx},${sy}`;
+        seen.add(k1);
+        seen.add(k2);
+        if (blocked.has(k1) || blocked.has(k2)) continue;
+        if (k1 === k2) {
+          candidates.push([{ x, y }]);
+        } else {
+          candidates.push([
+            { x, y },
+            { x: sx, y: sy },
+          ]);
+        }
+      }
+    }
+
+    if (candidates.length === 0) return;
+    const pairIdx = Math.floor(this._dropRng() * candidates.length);
+    const chosenPair = candidates[pairIdx];
+    const typeIdx = Math.floor(this._dropRng() * DROP_TYPES.length);
+    const dropType = DROP_TYPES[typeIdx];
+    let energyBonus = null;
+    if (dropType === 'ENERGY_BOOST') {
+      energyBonus =
+        this._dropRng() < 0.5 ? { ap: 2, mp: 0 } : { ap: 0, mp: 1 };
+    }
+
+    const activatesAtRound = this.roundNumber + DROP_TELEGRAPH_ROUNDS;
+    for (const pos of chosenPair) {
+      this._dropSeq += 1;
+      const drop = {
+        id: `drop_${this.roundNumber}_${this._dropSeq}`,
+        type: dropType,
+        x: pos.x,
+        y: pos.y,
+        activatesAtRound,
+        ...(energyBonus ? { bonus: { ...energyBonus } } : {}),
+      };
+      this.upcomingDrops.push(drop);
+      events.push({ type: 'DROP_TELEGRAPHED', drop: { ...drop } });
+    }
+  }
+
+  _checkAndPickupDrop(bot, events = null) {
+    if (!this.isV2 || !bot?.isAlive || !bot.position) return false;
+    const idx = this.activeDrops.findIndex(
+      (d) => d.x === bot.position.x && d.y === bot.position.y
+    );
+    if (idx === -1) return false;
+
+    const [drop] = this.activeDrops.splice(idx, 1);
+    if (events) {
+      events.push({
+        type: 'DROP_PICKED',
+        botId: bot.id,
+        dropId: drop.id,
+        dropType: drop.type,
+        x: drop.x,
+        y: drop.y,
+        ...(drop.bonus ? { bonus: { ...drop.bonus } } : {}),
+      });
+    }
+
+    if (drop.type === 'HEAL_ORB') {
+      const healed = Math.min(bot.maxHp - bot.hp, DROP_HEAL_AMOUNT);
+      bot.hp += healed;
+      if (events) {
+        events.push({
+          type: 'HEAL_APPLIED',
+          targetId: bot.id,
+          amount: healed,
+          remainingHp: bot.hp,
+        });
+      }
+    } else if (drop.type === 'ENERGY_BOOST') {
+      bot.apBonusNextTurn = (bot.apBonusNextTurn || 0) + (drop.bonus?.ap ?? 2);
+      bot.mpBonusNextTurn = (bot.mpBonusNextTurn || 0) + (drop.bonus?.mp ?? 0);
+    } else if (drop.type === 'POWER_CELL') {
+      this.applyStatus(
+        bot,
+        { type: 'DAMAGE_BOOST', ratio: 0.25, remainingTurns: 99 },
+        events
+      );
+    } else if (drop.type === 'SHIELD_ORB') {
+      this.applyStatus(
+        bot,
+        { type: 'SHIELD', ratio: 0.5, remainingTurns: 1 },
+        events
+      );
+    }
+    return true;
+  }
+
+  _checkAndTriggerPortal(bot, events = null) {
+    if (!this.isV2 || !bot?.isAlive || !bot.position) return false;
+    if (typeof this.grid.getPortalAt !== 'function') return false;
+    const portal = this.grid.getPortalAt(bot.position.x, bot.position.y);
+    if (!portal || (portal.remainingCooldown || 0) > 0) return false;
+    const linked = this.grid.getPortalById(portal.linkedPortalId);
+    if (!linked) return false;
+
+    if (!this.grid.isCellFree(linked.x, linked.y)) {
+      if (events) {
+        events.push({
+          type: 'PORTAL_BLOCKED',
+          botId: bot.id,
+          fromPortalId: portal.id,
+          toPortalId: linked.id,
+          reason: 'CELL_OCCUPIED',
+        });
+      }
+      return false;
+    }
+
+    const fromPos = { ...bot.position };
+    this.grid.teleportBot(bot.id, { x: linked.x, y: linked.y });
+    const cd = portal.cooldownTurns ?? 2;
+    portal.remainingCooldown = cd;
+    linked.remainingCooldown = cd;
+
+    if (events) {
+      events.push({
+        type: 'PORTAL_USED',
+        botId: bot.id,
+        fromPortalId: portal.id,
+        toPortalId: linked.id,
+        from: fromPos,
+        to: { x: linked.x, y: linked.y },
+        cooldownTurns: cd,
+      });
+    }
+    this._checkAndTriggerTrap(bot, events);
+    this._checkAndPickupDrop(bot, events);
+    return true;
   }
 
   _setupBotStats(bot) {
@@ -698,6 +949,10 @@ export class CombatLoop {
       this.grid.forceMoveBot(target.id, { x: nx, y: ny });
       moved += 1;
       this._checkAndTriggerTrap(target, events);
+      this._checkAndPickupDrop(target, events);
+      if (this._checkAndTriggerPortal(target, events)) {
+        break;
+      }
     }
 
     if (moved > 0 && events) {
@@ -1122,6 +1377,10 @@ export class CombatLoop {
           if (!this.grid.moveBot(bot.id, nextPos)) break;
           stepsMoved += 1;
           this._checkAndTriggerTrap(bot, events);
+          this._checkAndPickupDrop(bot, events);
+          if (this._checkAndTriggerPortal(bot, events)) {
+            break;
+          }
         }
         bot.direction = direction;
         if (stepsMoved > 0) {
@@ -1168,6 +1427,8 @@ export class CombatLoop {
           spellId: spell.id,
         });
         this._checkAndTriggerTrap(bot, events);
+        this._checkAndPickupDrop(bot, events);
+        this._checkAndTriggerPortal(bot, events);
       } else if (effect.type === 'DAMAGE') {
         if (spell.aoe?.shape && spell.aoe.shape !== 'none') {
           const hitList = this._collectAoeTargets(
@@ -1429,6 +1690,8 @@ export class CombatLoop {
       if (this.isV2) {
         bot.mp -= cost;
         this._checkAndTriggerTrap(bot, events);
+        this._checkAndPickupDrop(bot, events);
+        this._checkAndTriggerPortal(bot, events);
       } else {
         bot.ap -= cost;
       }

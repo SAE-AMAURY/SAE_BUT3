@@ -14,6 +14,7 @@ export class Grid {
     obstacles = [],
     spawns = null,
     tacticalTiles = [],
+    portals = [],
   } = {}) {
     if (
       !Number.isInteger(width) ||
@@ -42,6 +43,27 @@ export class Grid {
     this.tacticalTileMap = new Map(
       this.tacticalTiles.map((t) => [`${t.x},${t.y}`, t])
     );
+    this.portals = Array.isArray(portals)
+      ? portals
+          .filter(
+            (p) =>
+              p &&
+              typeof p.id === 'string' &&
+              Number.isInteger(p.x) &&
+              Number.isInteger(p.y)
+          )
+          .map((p) => ({
+            id: p.id,
+            pairId: p.pairId ?? p.id,
+            x: p.x,
+            y: p.y,
+            linkedPortalId: p.linkedPortalId ?? null,
+            cooldownTurns: p.cooldownTurns ?? 2,
+            remainingCooldown: p.remainingCooldown ?? 0,
+          }))
+      : [];
+    this.portalMap = new Map(this.portals.map((p) => [`${p.x},${p.y}`, p]));
+    this.portalById = new Map(this.portals.map((p) => [p.id, p]));
     this.boardEntities = [];
     this.spawns =
       spawns && spawns.p1 && spawns.p2
@@ -79,6 +101,14 @@ export class Grid {
 
   getTacticalTileAt(x, y) {
     return this.tacticalTileMap.get(`${x},${y}`) || null;
+  }
+
+  getPortalAt(x, y) {
+    return this.portalMap.get(`${x},${y}`) || null;
+  }
+
+  getPortalById(id) {
+    return this.portalById.get(id) || null;
   }
 
   isHighGround(pos) {
@@ -252,6 +282,9 @@ export class Grid {
     };
     if (this.tacticalTiles.length > 0) {
       snapshot.tacticalTiles = this.tacticalTiles.map((t) => ({ ...t }));
+    }
+    if (this.portals.length > 0) {
+      snapshot.portals = this.portals.map((p) => ({ ...p }));
     }
     if (this.boardEntities.length > 0) {
       snapshot.boardEntities = this.boardEntities.map((e) => ({ ...e }));

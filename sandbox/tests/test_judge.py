@@ -568,5 +568,99 @@ def on_tick(game):
         self.assertTrue(len(result['log']['rounds']) >= 1)
 
 
+class TestV2DynamicMapElements(unittest.TestCase):
+    """Tests v2.0 (Issue #151) : drops télégraphés, portails liés et API GameContext."""
+
+    def test_v2_map_generates_symmetric_portals_and_tactical_tiles(self):
+        from judge.map_generator import V2_MAP_TEMPLATES, generate_v2_map
+
+        for template in V2_MAP_TEMPLATES:
+            m1 = generate_v2_map(width=14, height=10, template=template, map_seed=202612)
+            m2 = generate_v2_map(width=14, height=10, template=template, map_seed=202612)
+            self.assertEqual(m1, m2)
+            if template == 'open_arena':
+                self.assertEqual(len(m1['portals']), 0)
+            else:
+                self.assertEqual(len(m1['portals']), 2)
+                p1, p2 = m1['portals']
+                self.assertEqual(p1['linkedPortalId'], p2['id'])
+                self.assertEqual(p1['x'] + p2['x'], 13)
+                self.assertEqual(p1['y'] + p2['y'], 9)
+            self.assertEqual(len(m1['tacticalTiles']), 4)
+
+    def test_drops_telegraph_spawn_and_portal_teleport_with_cooldown(self):
+        from judge.engine import CombatLoop, Grid
+
+        portals = [
+            {'id': 'p1', 'pairId': 'pa', 'x': 3, 'y': 2, 'linkedPortalId': 'p2', 'cooldownTurns': 2},
+            {'id': 'p2', 'pairId': 'pa', 'x': 10, 'y': 7, 'linkedPortalId': 'p1', 'cooldownTurns': 2},
+        ]
+        grid = Grid(width=14, height=10, obstacles=[], portals=portals)
+        bot1 = {'id': 'b1', 'name': 'A', 'class': 'Guerrier', 'hp': 80, 'maxHp': 130}
+        bot2 = {'id': 'b2', 'name': 'B', 'class': 'Tank'}
+        combat = CombatLoop(
+            grid=grid,
+            bot1=bot1,
+            bot2=bot2,
+            engine_version='2.0.0',
+            map_seed=4242,
+            sudden_death={'startRound': 6},
+        )
+        combat.init_combat()
+
+        combat.round_number = 3
+        r3 = combat.apply_round_environment()
+        self.assertTrue(len(r3['upcomingDrops']) >= 1)
+        self.assertTrue(any(e['type'] == 'DROP_TELEGRAPHED' for e in r3['events']))
+
+        combat.round_number = 5
+        r5 = combat.apply_round_environment()
+        self.assertEqual(len(r5['upcomingDrops']), 0)
+        self.assertTrue(len(r5['activeDrops']) >= 1)
+        self.assertTrue(any(e['type'] == 'DROP_SPAWNED' for e in r5['events']))
+
+        grid.place_bot(bot1, {'x': 2, 'y': 2})
+        mv = combat.execute_action('b1', {'type': 'MOVE', 'direction': 'RIGHT'})
+        self.assertTrue(mv['success'])
+        self.assertEqual(bot1['position'], {'x': 10, 'y': 7})
+        self.assertTrue(any(e['type'] == 'PORTAL_USED' for e in mv['events']))
+        self.assertEqual(grid.get_portal_by_id('p1')['remainingCooldown'], 2)
+
+        combat.round_number = 6
+        r6 = combat.apply_round_environment()
+        self.assertEqual(grid.get_portal_by_id('p1')['remainingCooldown'], 1)
+        self.assertTrue(r6['suddenDeathActive'])
+
+    def test_game_context_exposes_dynamic_map_methods(self):
+        from judge import run_match
+
+        code_p1 = """
+def on_tick(game):
+    assert isinstance(game.get_pickups(), list)
+    assert isinstance(game.get_upcoming_drops(), list)
+    assert len(game.get_portals()) == 2
+    assert len(game.get_tactical_tiles()) == 4
+    ev = game.get_map_events()
+    assert 'portals' in ev and 'activeDrops' in ev
+    return game.wait()
+"""
+        res = run_match(
+            {
+                'engineVersion': '2.0.0',
+                'mapSeed': 9001,
+                'maxRounds': 4,
+                'gridOptions': {'width': 14, 'height': 10, 'template': 'central_pillars'},
+                'bot1': {'id': 'bot1', 'name': 'A', 'class': 'Guerrier'},
+                'bot2': {'id': 'bot2', 'name': 'B', 'class': 'Tank'},
+                'code1': code_p1,
+                'code2': 'def on_tick(game):\n    return game.wait()\n',
+                'suddenDeath': False,
+            }
+        )
+        first_turn = res['log']['rounds'][0]['turns'][0]
+        self.assertNotIn('botError', first_turn['result'])
+        self.assertEqual(len(res['log']['metadata']['grid']['portals']), 2)
+
+
 if __name__ == '__main__':
     unittest.main()

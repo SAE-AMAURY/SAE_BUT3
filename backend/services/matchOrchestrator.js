@@ -2,7 +2,8 @@ import { pool } from '../db/pool.js';
 import { getPlayerRoom } from './socketServer.js';
 import { createMatchRepository } from './matchRepository.js';
 import { buildMatchStateSnapshot } from './matchSocketHandler.js';
-import { TIMER_PHASES } from './matchTimer.js';
+import { LOADOUT_TIMER_PHASE, TIMER_PHASES } from './matchTimer.js';
+import { isV2Engine } from './engine/CombatLoop.js';
 import { createSimulationService } from './simulationService.js';
 import { isSandboxEnabled, loadSandboxConfig } from './sandboxConfig.js';
 import { createSandboxService } from './sandboxService.js';
@@ -108,6 +109,7 @@ export function createMatchOrchestrator({
   matchSocketHandler,
   matchTimerManager,
   matchSubmissionHandler,
+  matchLoadoutHandler = null,
   matchRepository = createMatchRepository(),
   simulationService = null,
   db = pool,
@@ -131,6 +133,18 @@ export function createMatchOrchestrator({
       return;
     }
 
+    if (session.status === 'LOADOUT') {
+      matchTimerManager.startPhase({
+        matchId,
+        roundNumber: 1,
+        phase: LOADOUT_TIMER_PHASE,
+        onExpire(info) {
+          return matchLoadoutHandler?.handleLoadoutTimerExpired(info);
+        },
+      });
+      return;
+    }
+
     matchTimerManager.startPhase({
       matchId,
       roundNumber: session.currentRound,
@@ -139,6 +153,60 @@ export function createMatchOrchestrator({
         return matchSubmissionHandler.handleCodingTimerExpired(info);
       },
     });
+  }
+
+  async function handleLoadoutsComplete({ matchId, loadouts } = {}) {
+    const session = matchSocketHandler.getSession(matchId);
+    if (
+      !session ||
+      finalizedMatches.has(matchId) ||
+      session.status !== 'LOADOUT'
+    ) {
+      return;
+    }
+
+    const p1Id = session.player1.playerId;
+    const p2Id = session.player2.playerId;
+    const p1Loadout = Array.isArray(loadouts?.p1) ? [...loadouts.p1] : [];
+    const p2Loadout = Array.isArray(loadouts?.p2) ? [...loadouts.p2] : [];
+
+    matchSocketHandler.updateSessionState(matchId, {
+      status: 'CODING',
+      currentRound: 1,
+      loadoutByPlayer: { [p1Id]: p1Loadout, [p2Id]: p2Loadout },
+      loadoutLockedByPlayer: { [p1Id]: true, [p2Id]: true },
+    });
+
+    await matchRepository.updateMatchState(matchId, {
+      status: 'CODING',
+      currentRound: 1,
+      scoreP1: session.scores.p1,
+      scoreP2: session.scores.p2,
+    });
+
+    const timerInfo = matchTimerManager.startPhase({
+      matchId,
+      roundNumber: 1,
+      phase: TIMER_PHASES.CODING,
+      onExpire(info) {
+        return matchSubmissionHandler.handleCodingTimerExpired(info);
+      },
+    });
+
+    const phaseEndsAt = timerInfo?.phaseEndsAt ?? null;
+    emitToPlayer(p1Id, 'match:loadout_complete', {
+      matchId,
+      yourLoadout: p1Loadout,
+      phaseEndsAt,
+    });
+    emitToPlayer(p2Id, 'match:loadout_complete', {
+      matchId,
+      yourLoadout: p2Loadout,
+      phaseEndsAt,
+    });
+
+    emitToPlayer(p1Id, 'match:state', buildMatchStateSnapshot(session, p1Id));
+    emitToPlayer(p2Id, 'match:state', buildMatchStateSnapshot(session, p2Id));
   }
 
   async function cancelMatch(matchId, error = null) {
@@ -153,6 +221,7 @@ export function createMatchOrchestrator({
     finalizedMatches.add(matchId);
     matchTimerManager?.stopTimer?.(matchId);
     matchSubmissionHandler?.clearMatchState?.(matchId);
+    matchLoadoutHandler?.clearMatchState?.(matchId);
 
     if (process.env.NODE_ENV !== 'test' && error) {
       console.error('Erreur critique simulation match:', error);
@@ -201,6 +270,7 @@ export function createMatchOrchestrator({
     finalizedMatches.add(matchId);
     matchTimerManager?.stopTimer?.(matchId);
     matchSubmissionHandler?.clearMatchState?.(matchId);
+    matchLoadoutHandler?.clearMatchState?.(matchId);
 
     const p1Before = Number(session.player1.eloRank ?? 1000);
     const p2Before = Number(session.player2.eloRank ?? 1000);
@@ -358,29 +428,61 @@ export function createMatchOrchestrator({
 
       let simResult;
       try {
+        const p1Loadout = session.loadoutByPlayer?.[session.player1.playerId];
+        const p2Loadout = session.loadoutByPlayer?.[session.player2.playerId];
+        const v2Match = isV2Engine(session.engineVersion);
+        const simOptions = {
+          gridWidth: session.map?.width ?? 10,
+          gridHeight: session.map?.height ?? 6,
+          obstacles: Array.isArray(session.map?.obstacles)
+            ? session.map.obstacles
+            : [],
+          matchId: `match_${matchId}_r${roundNumber}`,
+        };
+        if (v2Match) {
+          simOptions.engineVersion = session.engineVersion;
+          if (session.map?.mapSeed !== undefined) {
+            simOptions.mapSeed = session.map.mapSeed;
+          }
+          if (session.map?.template) {
+            simOptions.template = session.map.template;
+          }
+          if (session.map?.spawns) {
+            simOptions.spawns = session.map.spawns;
+          }
+          if (Array.isArray(session.map?.portals)) {
+            simOptions.portals = session.map.portals;
+          }
+          if (Array.isArray(session.map?.tacticalTiles)) {
+            simOptions.tacticalTiles = session.map.tacticalTiles;
+          }
+        }
+
+        const bot1Payload = {
+          code: codes.p1,
+          name:
+            session.player1.username ?? `Player ${session.player1.playerId}`,
+          class_id: session.player1.classId,
+          class: session.player1.className,
+        };
+        const bot2Payload = {
+          code: codes.p2,
+          name:
+            session.player2.username ?? `Player ${session.player2.playerId}`,
+          class_id: session.player2.classId,
+          class: session.player2.className,
+        };
+        if (Array.isArray(p1Loadout) && p1Loadout.length > 0) {
+          bot1Payload.loadout = [...p1Loadout];
+        }
+        if (Array.isArray(p2Loadout) && p2Loadout.length > 0) {
+          bot2Payload.loadout = [...p2Loadout];
+        }
+
         simResult = await simService.runSimulation({
-          bot1: {
-            code: codes.p1,
-            name:
-              session.player1.username ?? `Player ${session.player1.playerId}`,
-            class_id: session.player1.classId,
-            class: session.player1.className,
-          },
-          bot2: {
-            code: codes.p2,
-            name:
-              session.player2.username ?? `Player ${session.player2.playerId}`,
-            class_id: session.player2.classId,
-            class: session.player2.className,
-          },
-          options: {
-            gridWidth: session.map?.width ?? 10,
-            gridHeight: session.map?.height ?? 6,
-            obstacles: Array.isArray(session.map?.obstacles)
-              ? session.map.obstacles
-              : [],
-            matchId: `match_${matchId}_r${roundNumber}`,
-          },
+          bot1: bot1Payload,
+          bot2: bot2Payload,
+          options: simOptions,
         });
       } catch (err) {
         await cancelMatch(matchId, err);
@@ -495,6 +597,7 @@ export function createMatchOrchestrator({
 
   return {
     startMatch,
+    handleLoadoutsComplete,
     handleRoundLocked,
     startAdaptationRound,
     handleForfeit,
